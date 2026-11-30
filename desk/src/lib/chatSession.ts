@@ -48,6 +48,7 @@ export const initialChat: ChatState = { conn: "connecting", sessionId: null, exe
 export type ChatAction =
   | { t: "conn"; conn: ChatState["conn"]; error?: string }
   | { t: "snapshot"; snap: any; at?: number; /** post-turn resync: annotate row ids onto the live items; if they do not line up, replace but carry local error/system rows over */ keepLocal?: boolean }
+  | { t: "roster"; live: string[]; failed: { delegationId: string; index: number }[] }
   | { t: "modelChanged"; revision: number; executionGeneration: number; model: string }
   | { t: "effortChanged"; revision: number; executionGeneration: number; effort: string }
   | { t: "effort"; effort: string }
@@ -235,9 +236,17 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       executionGeneration: typeof a.snap.execution_generation === "number" ? a.snap.execution_generation : s.executionGeneration,
       revision: typeof a.snap.revision === "number" ? a.snap.revision : 0,
       sentAt: null, cleared: false, rowIds: Array.isArray(a.snap.display_messages), running: !!a.snap.running, turnStart: a.snap.running ? s.turnStart ?? a.at ?? null : null, model: a.snap.info?.model || s.model, effort: str(a.snap.info?.reasoning_effort) || s.effort, items: [...transcriptToItems(a.snap.display_messages ?? a.snap.messages ?? [], Array.isArray(a.snap.display_messages)), ...(a.keepLocal ? s.items.filter((i) => i.kind === "error" || i.kind === "system").map((i) => ({ ...i, id: `k${i.id}` })) /* re-keyed: a later local row's e<n>/s<n> must not collide */ : []), ...s.items.filter((i) => i.kind === "background" && i.status === "running")], prompts: (Array.isArray(a.snap.prompts) ? a.snap.prompts : []).map((p: any) => toPrompt(p, p?.kind)).filter((p: ChatPrompt | null): p is ChatPrompt => !!p), queued: pendingToQueued(a.snap.pending),
-      // children still "running" belong to a connection that is gone; no frame will ever finish them
-      subagents: Object.fromEntries(Object.entries(s.subagents).map(([k, v]) => [k, v.status === "starting" || v.status === "running" ? { ...v, status: "failed" as const } : v])),
       };
+    }
+    case "roster": { // delegate_task children outlive the turn and reconnects: only the gateway's subagent.list says which are gone
+      let hit = false;
+      const subagents = Object.fromEntries(Object.entries(s.subagents).map(([k, v]) => {
+        if ((v.status !== "starting" && v.status !== "running") || a.live.includes(v.id)) return [k, v];
+        hit = true;
+        const bad = !!v.delegationId && a.failed.some((f) => f.delegationId === v.delegationId && f.index === v.index);
+        return [k, { ...v, status: bad ? "failed" as const : "done" as const, tool: "", toolPreview: "" }];
+      }));
+      return hit ? { ...s, subagents } : s;
     }
     case "modelChanged": return { ...s, revision: a.revision, executionGeneration: a.executionGeneration, model: a.model };
     case "effortChanged": return { ...s, revision: a.revision, executionGeneration: a.executionGeneration, effort: a.effort };
@@ -528,6 +537,14 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
   const [retrying, setRetrying] = useState(false);
   const lastFrame = useRef(Date.now()); // time of the last gateway frame (a ref: no render per frame)
   const lastResync = useRef(0);
+  /** After a snapshot (which leaves children alone): ask the gateway which delegate_task children still live. */
+  const reconcileSubagents = useCallback((rpc: Rpc | null, sid: string | undefined) => {
+    if (!rpc || !sid || !Object.values(stateRef.current.subagents).some((v) => v.status === "starting" || v.status === "running")) return;
+    rpc.request<any>("subagent.list", { session_id: sid }).then((r) => {
+      const arr = (v: unknown): any[] => (Array.isArray(v) ? v.filter(isObj) : []);
+      dispatch({ t: "roster", live: arr(r?.subagents).map((x) => str(x.subagent_id)).filter(Boolean), failed: arr(r?.delegations).map((x) => ({ delegationId: str(x.delegation_id), index: typeof x.task_index === "number" ? x.task_index : 0 })) });
+    }, () => {}); // an older gateway has no subagent.list: leave the children as they are
+  }, []);
   const resyncRef = useRef<(keepLocal?: boolean) => unknown>(() => {}); // the event handler lives in an effect declared before resync
   const turnStarts = useRef(0); // message.start frames seen and local submits: a resync that began before one must not apply its stale snapshot
   const stuck = useRef(false); // Stop did not end the turn and Hermes still says it runs
@@ -572,7 +589,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           if (ev.type === "message.complete") void whileRunning(() => resyncRef.current(true));
           if (ev.type === "session.info") abandonUnknown(ev.payload?.pending, ev.session_id ?? stateRef.current.sessionId);
           if (ev.type === "session.replay_gap" && stateRef.current.sessionId) // events were lost: re-read the whole session
-            rpc.request<SessionSnapshot>("session.resume", { session_id: stateRef.current.sessionId, display_projection: true }).then((snap) => { if (!dead) { dispatch({ t: "snapshot", snap, at: Date.now() }); abandonUnknown((snap as any).pending, snap.session_id); } }, console.error);
+            rpc.request<SessionSnapshot>("session.resume", { session_id: stateRef.current.sessionId, display_projection: true }).then((snap) => { if (!dead) { dispatch({ t: "snapshot", snap, at: Date.now() }); reconcileSubagents(rpc, snap.session_id); abandonUnknown((snap as any).pending, snap.session_id); } }, console.error);
         }));
         offs.push(rpc.onClosed((reason) => {
           if (dead) return;
@@ -596,6 +613,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           : rpc.request<SessionSnapshot>("session.create", { request_id: crypto.randomUUID(), source: "tui", cwd }));
         if (dead) return;
         dispatch({ t: "snapshot", snap, at: Date.now() });
+        reconcileSubagents(rpc, snap.session_id);
         abandonUnknown((snap as any).pending, snap.session_id);
         const pre = takePrefill(rid ?? snap.session_id) ?? takePrefill(snap.stored_session_id ?? snap.session_id); // text a fork left for this child pane
         if (pre) { if (pre.send) autoSend.current = { text: pre.text, attachments: pre.attachments }; else setDraft((x) => ({ text: pre.text, n: x.n + 1 })); }
@@ -610,7 +628,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       }
     })();
     return () => { dead = true; clearTimeout(timer.current); abort(); offs.forEach((o) => o()); chatClose(paneId).catch(() => {}); };
-  }, [paneId, cwd, nonce, abandonUnknown]);
+  }, [paneId, cwd, nonce, abandonUnknown, reconcileSubagents]);
 
   /** Asks the gateway whether the turn still runs. Only a finished turn is adopted (history is authoritative then, which
    *  also drops local system lines); a running turn keeps its live rows. Returns the gateway's `running`, null if unknown. */
@@ -624,11 +642,12 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       if (snap.running) return true;
       if (turnStarts.current !== starts) return null; // a turn started (or was sent) while we asked: the snapshot is stale
       dispatch({ t: "snapshot", snap, at: Date.now(), keepLocal });
+      reconcileSubagents(rpc, snap.session_id);
       abandonUnknown((snap as any).pending, snap.session_id);
       sessionForceIdle(resumeRef.current ?? rid, 0).catch(console.error); // sidebar and pane header follow the chat row
       return false;
     } catch (e) { console.error(e); return null; }
-  }, [abandonUnknown]);
+  }, [abandonUnknown, reconcileSubagents]);
 
   useEffect(() => { resyncRef.current = resync; }, [resync]);
 

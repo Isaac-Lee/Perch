@@ -728,12 +728,54 @@ describe("resume projection, local errors, snapshot carry-over", () => {
     expect(s.items[s.items.length - 1]).toMatchObject({ kind: "error", text: "boom" });
   });
 
-  it("snapshot keeps running background items and ends running subagents", () => {
+  it("snapshot keeps running background items and running subagents", () => {
     let s = chatReducer(initialChat, { t: "background", taskId: "b1", text: "job", at: 1 });
     s = chatReducer(s, { t: "event", ev: { type: "subagent.start", payload: { subagent_id: "c1" } } });
     s = chatReducer(s, { t: "snapshot", snap: { session_id: "a", messages: [] } });
     expect(s.items).toEqual([expect.objectContaining({ kind: "background", taskId: "b1", status: "running" })]);
-    expect(s.subagents.c1.status).toBe("failed");
+    expect(s.subagents.c1.status).toBe("running");
+  });
+
+  it("a full-replace snapshot after message.complete leaves live delegate children running (#91)", () => {
+    const evs = delegate.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.dir === "in").map((r) => JSON.parse(r.line)).filter((m) => m.method === "event").map((m) => m.params);
+    const cut = evs.findIndex((e) => e.type === "message.complete");
+    let s = initialChat;
+    for (const e of evs.slice(0, cut + 1)) s = chatReducer(s, { t: "event", ev: e });
+    s = chatReducer(s, { t: "snapshot", snap: { session_id: "x", display_messages: [] }, keepLocal: true });
+    expect(s.subagents["sa-0-00000001"].status).toBe("running");
+    expect(s.subagents["sa-1-00000002"].status).toBe("running");
+    for (const e of evs.slice(cut + 1)) s = chatReducer(s, { t: "event", ev: e });
+    expect(s.subagents["sa-0-00000001"].status).toBe("done");
+    expect(s.subagents["sa-1-00000002"].status).toBe("done");
+  });
+});
+
+describe("roster", () => {
+  const start = (id: string, p: object = {}) => ({ t: "event", ev: { type: "subagent.start", payload: { subagent_id: id, ...p } } }) as ChatAction;
+  const base = () => {
+    let s = chatReducer(initialChat, start("a", { delegation_id: "d1", task_index: 0 }));
+    s = chatReducer(s, start("b", { delegation_id: "d1", task_index: 1 }));
+    s = chatReducer(s, { t: "event", ev: { type: "subagent.tool", payload: { subagent_id: "b", tool_name: "terminal", tool_preview: "ls" } } });
+    return s;
+  };
+  it("keeps children the gateway still lists", () => {
+    const s = base();
+    expect(chatReducer(s, { t: "roster", live: ["a", "b"], failed: [] })).toBe(s);
+  });
+  it("fails an absent child that matches a failed delegation", () => {
+    const s = chatReducer(base(), { t: "roster", live: ["a"], failed: [{ delegationId: "d1", index: 1 }] });
+    expect(s.subagents.a.status).toBe("running");
+    expect(s.subagents.b).toMatchObject({ status: "failed", tool: "", toolPreview: "" });
+  });
+  it("ends an absent child without a match as done and clears its tool", () => {
+    const s = chatReducer(base(), { t: "roster", live: ["a"], failed: [{ delegationId: "d2", index: 1 }, { delegationId: "d1", index: 0 }] });
+    expect(s.subagents.b).toMatchObject({ status: "done", tool: "", toolPreview: "" });
+  });
+  it("leaves finished children alone and returns the same state", () => {
+    let s = base();
+    s = chatReducer(s, { t: "roster", live: [], failed: [{ delegationId: "d1", index: 1 }] });
+    expect(s.subagents).toMatchObject({ a: { status: "done" }, b: { status: "failed" } });
+    expect(chatReducer(s, { t: "roster", live: [], failed: [] })).toBe(s);
   });
 });
 
