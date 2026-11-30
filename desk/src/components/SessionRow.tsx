@@ -60,7 +60,7 @@ export default function SessionRow({ s, now, focused, onClick, onApprove, onStop
           ? <button key={c.sessionId} className="row-line row-line-link" onClick={(e) => { e.stopPropagation(); onGraph(); }}>{body}</button>
           : <div key={c.sessionId} className="row-line">{body}</div>;
       })}
-      {s.todos.map((t, i) => {
+      {s.todos.some((t) => t.status !== "done") && s.todos.map((t, i) => {
         const Icon = TODO_ICON[t.status];
         return (
           <div key={i} className={`row-line todo ${t.status}`}>
