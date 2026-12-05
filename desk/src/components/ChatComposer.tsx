@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, CornerDownLeft, Plus, Square } from "lucide-react";
-import { applyCompletion, EFFORT_LEVELS, enterAction, historyStep, modelLabel } from "../lib/composer";
+import { Check, ChevronDown, CornerDownLeft, Paperclip, Plus, Square } from "lucide-react";
+import { applyCompletion, EFFORT_LEVELS, enterAction, historyStep, modelLabel, withFiles } from "../lib/composer";
+import { isTauri, pickFiles } from "../lib/backend";
 import { attachScrollReveal } from "../lib/useScrollReveal";
 import { useAttachments } from "../lib/useAttachments";
 
@@ -29,6 +30,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   onCompleteSlash?: (text: string) => Promise<SlashResult>;
 }) {
   const [text, setText] = useState("");
+  const [files, setFiles] = useState<string[]>([]); // attached file paths: sent as text, never uploaded
   const { atts, uploading, err, setErr, remove, reset, onPaste, onPick } = useAttachments(onAttach);
   const ref = useRef<HTMLTextAreaElement>(null);
   // one menu at a time: the model menu (loading / ready / error) or the effort menu
@@ -137,11 +139,11 @@ export default function ChatComposer({ running, disabled, focused, model, effort
     onSetEffort?.(lv).then(() => setErr(null), (x) => setErr(`추론 강도를 바꾸지 못했습니다: ${msg(x)}`));
   };
 
-  const empty = !text.trim() && atts.length === 0;
+  const empty = !text.trim() && atts.length === 0 && files.length === 0;
   const send = () => {
     if (disabled || empty || uploading > 0) return;
-    onSend(text.trim(), atts.map(({ path, mime }) => ({ path, mime })));
-    hist.current = { index: -1, saved: "" }; setHistIdx(-1); setText(""); reset(); setSlash(null);
+    onSend(withFiles(text.trim(), files), atts.map(({ path, mime }) => ({ path, mime })));
+    hist.current = { index: -1, saved: "" }; setHistIdx(-1); setText(""); setFiles([]); reset(); setSlash(null);
   };
 
   const stopMode = running && empty;
@@ -187,7 +189,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
         </div>
       )}
       <div className="chat-box" onMouseDown={(e) => { if (!(e.target instanceof HTMLElement && e.target.closest("button, textarea"))) { e.preventDefault(); ref.current?.focus(); } }}>
-        {atts.length > 0 && (
+        {atts.length + files.length > 0 && (
           <div className="chat-thumbs">
             {atts.map((a) => (
               <div className="chat-thumb" key={a.path}>
@@ -195,11 +197,19 @@ export default function ChatComposer({ running, disabled, focused, model, effort
                 <button className="chat-thumb-x" aria-label="Remove attachment" onClick={() => remove(a)}>×</button>
               </div>
             ))}
+            {files.map((f) => (
+              <div className="chat-thumb" key={f} title={f}>
+                <span className="chat-thumb-name">{f.split(/[\\/]/).pop()}</span>
+                <button className="chat-thumb-x" aria-label="Remove file" onClick={() => setFiles((l) => l.filter((x) => x !== f))}>×</button>
+              </div>
+            ))}
           </div>
         )}
         <div className="chat-row">
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={onPick} />
           <button className="chat-icon-btn" aria-label="Attach image" title="이미지 첨부" disabled={disabled} onClick={() => fileRef.current?.click()}><Plus size={16} strokeWidth={1.75} /></button>
+          {isTauri && <button className="chat-icon-btn" aria-label="Attach file" title="파일 첨부 (경로만 보냅니다)" disabled={disabled}
+            onClick={() => pickFiles().then((p) => setFiles((l) => [...l, ...p.filter((x) => !l.includes(x))]), (x) => setErr(msg(x)))}><Paperclip size={15} strokeWidth={1.75} /></button>}
           <div className="chat-input">
           {!text && !composing && <span className="chat-ph" aria-hidden="true">메시지 입력 — Enter 전송, Shift+Enter 줄바꿈, / 명령</span>}
           <textarea

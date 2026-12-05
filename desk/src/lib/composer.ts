@@ -82,3 +82,6 @@ export function historyStep(i: {
   }
   return null;
 }
+
+/** Attached file paths go after the text, one per line: the agent reads the files itself (#96). */
+export const withFiles = (text: string, files: string[]): string => [text, files.join("\n")].filter(Boolean).join("\n\n");
