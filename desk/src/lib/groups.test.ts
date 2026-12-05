@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { COMMON_LABEL, displayState, groupSessions, groupSummary, groupByStatus, isUnread, nestBackground, splitNeedsYou, matchSession, moveInOrder, shownSeconds } from "./groups";
+import { COMMON_LABEL, displayState, dropHiddenFolders, groupSessions, groupSummary, groupByStatus, isUnread, nestBackground, splitNeedsYou, matchSession, moveInOrder, shownSeconds } from "./groups";
 import type { Session } from "./types";
 
 const NOW = 1_000_000;
@@ -296,4 +296,10 @@ test("nestBackground: parentId and chat-store links nest, orphans stay, no dupli
   expect([...st.sections.flatMap((x) => x.items), ...st.recent].map((x) => x.s.sessionId)).not.toContain("bg_111111_bbbbbb");
   // a bg session is never a parent
   expect(nestBackground([viaDb, mk({ sessionId: "bg_x", parentId: "bg_aaaaaa" })], new Map(), NOW).children.size).toBe(0);
+});
+
+test("hidden folders drop out of the list unless still in use (open pane, working)", () => {
+  const g = groupSessions([mk({ repoRoot: "/w/old" }), mk({ repoRoot: "/w/live", paneId: "p1" }), mk({ repoRoot: "/w/busy", state: "running" }), mk({ repoRoot: "/w/keep" })], NOW);
+  const hidden = new Set(["/w/old", "/w/live", "/w/busy"]);
+  expect(dropHiddenFolders(g, hidden, NOW).map((x) => x.key).sort()).toEqual(["/w/busy", "/w/keep", "/w/live"]);
 });
