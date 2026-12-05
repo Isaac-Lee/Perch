@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, Check, ChevronDown, ChevronRight, PanelLeftClose, Plus, Search, X } from "lucide-react";
 import type { Group, Pane, Session } from "../lib/types";
-import { SESSION_SORTS, displayState, groupByStatus, nestBackground, groupSessions, groupSummary, isUnread, matchSession, moveInOrder, splitNeedsYou, waitingOnYou, type GroupBy, type SessionSort } from "../lib/groups";
+import { SESSION_SORTS, displayState, dropHiddenFolders, folderInUse, groupByStatus, nestBackground, groupSessions, groupSummary, isUnread, matchSession, moveInOrder, splitNeedsYou, waitingOnYou, type GroupBy, type SessionSort } from "../lib/groups";
 import SessionRow from "./SessionRow";
 import { openGraph } from "../lib/paneGraph";
-import { clampSidebarWidth, SIDEBAR_DEFAULT, MAX_ORDER, loadArchived, loadCollapsed, loadDismissed, saveDismissed, loadReadAt, saveReadAt, markRead, loadSessionOrder, loadSessionSort, loadGroupBy, saveGroupBy, saveArchived, saveCollapsed, saveSessionOrder, saveSessionSort, useStored } from "../lib/uiSettings";
+import { clampSidebarWidth, SIDEBAR_DEFAULT, MAX_ORDER, loadArchived, loadCollapsed, loadDismissed, saveDismissed, loadHiddenFolders, saveHiddenFolders, loadReadAt, saveReadAt, markRead, loadSessionOrder, loadSessionSort, loadGroupBy, saveGroupBy, saveArchived, saveCollapsed, saveSessionOrder, saveSessionSort, useStored } from "../lib/uiSettings";
 import { useScrollReveal } from "../lib/useScrollReveal";
 import { useRowDrag } from "../lib/useRowDrag";
 import { useDismiss } from "../lib/useDismiss";
@@ -37,6 +37,10 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
     if (!back.length) return;
     saveDismissed(loadDismissed().filter((id) => !back.some((s) => s.sessionId === id)));
   }, [sessions, dismissed]);
+  // Folders removed from the list (#95). Only the sidebar entry goes, never the folder on disk; it comes back once it is in use again.
+  const hiddenFolderList = useStored("perch.hiddenFolders", loadHiddenFolders);
+  const hiddenFolders = useMemo(() => new Set(hiddenFolderList), [hiddenFolderList]);
+  const hideFolder = (key: string) => { const cur = loadHiddenFolders(); if (!cur.includes(key)) saveHiddenFolders([...cur, key]); };
   // Chat panes report their children over gateway frames, not the state file: fill empty rows from that live store.
   const liveSubs = useLiveSubagents();
   const shown = useMemo(() => sessions.filter((s) => !hiddenIn(archived, s)).map((s) => (!s.subagents.length && s.paneId && liveSubs.has(s.paneId) ? { ...s, subagents: liveSubs.get(s.paneId)! } : s)), [sessions, archived, liveSubs]);
@@ -50,11 +54,16 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
   const order = useStored("perch.sessionOrder", loadSessionOrder);
   const readAt = useStored("perch.readAt", loadReadAt);
   const markSeen = (id: string) => saveReadAt(markRead(loadReadAt(), id, now));
-  const allGroups = useMemo(() => groupSessions(nest.top, min, sort, order, dismissed, readAt), [nest, min, sort, order, dismissed, readAt]);
+  const rawGroups = useMemo(() => groupSessions(nest.top, min, sort, order, dismissed, readAt), [nest, min, sort, order, dismissed, readAt]);
+  const allGroups = useMemo(() => dropHiddenFolders(rawGroups, hiddenFolders, min), [rawGroups, hiddenFolders, min]);
+  useEffect(() => { // a hidden folder in use again stays listed after it goes quiet
+    const back = rawGroups.filter((g) => hiddenFolders.has(g.key) && folderInUse(g, min)).map((g) => g.key);
+    if (back.length) saveHiddenFolders(loadHiddenFolders().filter((k) => !back.includes(k)));
+  }, [rawGroups, hiddenFolders, min]);
   const allSplit = useMemo(() => splitNeedsYou(allGroups, min), [allGroups, min]);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
-  const split = useMemo(() => (q ? splitNeedsYou(groupSessions(nest.top.filter((s) => matchSession(s, q)), min, sort, order, dismissed, readAt), min) : allSplit), [q, nest, min, allSplit, sort, order, dismissed, readAt]);
+  const split = useMemo(() => (q ? splitNeedsYou(dropHiddenFolders(groupSessions(nest.top.filter((s) => matchSession(s, q)), min, sort, order, dismissed, readAt), hiddenFolders, min), min) : allSplit), [q, nest, min, allSplit, sort, order, dismissed, readAt, hiddenFolders]);
   const groups = split.groups;
   const [groupBy, setGroupBy] = useState<GroupBy>(loadGroupBy);
   const chooseGroupBy = (g: GroupBy) => { setGroupBy(g); saveGroupBy(g); };
@@ -227,6 +236,12 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
               })()}
             </button>
             {!g.isCommon && <button className="icon-btn group-add" aria-label={`New session in ${g.label}`} title={`New session · ${g.path}`} onClick={() => onNew(g.path)}><Plus size={14} strokeWidth={1.5} /></button>}
+            {(() => {
+              const inUse = folderInUse(rawGroups.find((x) => x.key === g.key) ?? g, now);
+              return <button className="icon-btn group-add" aria-label={`Remove ${g.label} from list`} disabled={inUse}
+                title={inUse ? "진행 중이거나 열린 세션이 있는 폴더는 지울 수 없습니다." : "목록에서 지우기 (디스크의 폴더는 그대로)"}
+                onClick={() => hideFolder(g.key)}><X size={14} strokeWidth={1.5} /></button>;
+            })()}
             </div>
             {!isFolded(g.key) && g.sessions.map((s) => row(s, g))}
             {rowDrag?.gkey === g.key && <div className="drop-line" style={{ top: rowDrag.y }} />}

@@ -42,6 +42,9 @@ export const saveSessionOrder = (ids: string[]) => write("perch.sessionOrder", i
 
 export const loadDismissed = (): string[] => { const v = read<unknown>("perch.dismissedSessions", []); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(-MAX_ORDER) : []; };
 export const saveDismissed = (ids: string[]) => write("perch.dismissedSessions", ids.slice(-MAX_ORDER));
+/** Folder keys (see folderKey) the user removed from the sidebar. Only the list entry goes; nothing on disk is touched. */
+export const loadHiddenFolders = (): string[] => { const v = read<unknown>("perch.hiddenFolders", []); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(-MAX_ORDER) : []; };
+export const saveHiddenFolders = (keys: string[]) => write("perch.hiddenFolders", keys.slice(-MAX_ORDER));
 
 const capNewest = (m: Record<string, number>): Record<string, number> =>
   Object.fromEntries(Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, MAX_ORDER));

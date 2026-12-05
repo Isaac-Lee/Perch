@@ -125,6 +125,15 @@ export function groupSessions(sessions: Session[], now: number, sort: SessionSor
   return groups.sort((a, b) => Number(a.isCommon) - Number(b.isCommon)); // common group last
 }
 
+/** A folder still in use: a session there has an open pane, is working, or waits on the user. Such a folder cannot be hidden. */
+export const folderInUse = (g: Group, now: number): boolean =>
+  [...g.sessions, ...g.recent].some((s) => s.paneId) ||
+  g.sessions.some((s) => waitingOnYou(s, now) || ["running", "thinking", "tool"].includes(displayState(s, now)));
+
+/** Drops folders the user hid, unless the folder is in use again (then it shows, and the caller un-hides it). */
+export const dropHiddenFolders = (groups: Group[], hidden: ReadonlySet<string>, now: number): Group[] =>
+  groups.filter((g) => !hidden.has(g.key) || folderInUse(g, now));
+
 export const isBackgroundId = (id: string) => id.startsWith("bg_");
 
 /** A background run (`bg_*`) whose parent row is visible moves under it. Parent = `parentId` (backend, PERCH_PANE match) or, for runs
