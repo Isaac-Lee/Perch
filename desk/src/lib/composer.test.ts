@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64 } from "./composer";
+import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64, withFiles } from "./composer";
 
 describe("composer", () => {
+  it("withFiles puts paths after the text, one per line", () => {
+    expect(withFiles("hi", [])).toBe("hi");
+    expect(withFiles("", ["/a b.txt", "C:\\x.md"])).toBe("/a b.txt\nC:\\x.md");
+    expect(withFiles("look", ["/a"])).toBe("look\n\n/a");
+  });
   it("enter rules incl. Korean IME", () => {
     const k = (o: Partial<Parameters<typeof enterAction>[0]>) => enterAction({ key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, ...o });
     expect(k({})).toBe("send");

@@ -13,6 +13,14 @@ export async function pickFolder(): Promise<string | null> {
   return typeof p === "string" ? p : null;
 }
 
+/** Tauri: 네이티브 파일 선택창(여러 개). 브라우저나 취소: 빈 배열. */
+export async function pickFiles(): Promise<string[]> {
+  if (!isTauri) return [];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const p = await open({ multiple: true });
+  return p ?? [];
+}
+
 export type PaneInfo = { id: string; agent: AgentKind; cwd: string; repoRoot: string | null; branch: string | null; window: string; createdAt: number; sessionId: string | null; view: PaneView };
 
 export type SessionInfo = {
