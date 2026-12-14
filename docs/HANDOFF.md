@@ -19,7 +19,7 @@ Perch는 여러 코딩 에이전트(Hermes, OpenCode)를 분할 터미널로 띄
 | `desk/src/lib/markdown.tsx` | 채팅용 마크다운 렌더러 | 테스트 통과 |
 | `desk/src-tauri/hook/` | `perch-hook`: Hermes 셸 훅이 부르는 작은 바이너리. 상태 파일을 쓴다 | `hook/tests/hook.rs` |
 | `desk/scripts/build-hook.mjs` | 훅을 빌드해 Tauri 사이드카 위치로 복사 (`npm run hook`) | `tauri dev`/`build`가 자동 실행 |
-| `.github/workflows/build.yml` | Windows 설치 파일과 macOS(Apple Silicon) dmg를 만든다. PR과 수동 실행은 결과물만 남기고, `v*` 태그는 초안 릴리스에 붙인다 | PR #1에서 두 OS 모두 통과 |
+| `.github/workflows/build.yml` | Windows 설치 파일과 macOS(Apple Silicon) dmg를 만든다. PR과 수동 실행은 결과물만 남기고, `v*` 태그는 릴리스로 바로 게시한다 | PR #1에서 두 OS 모두 통과 |
 | `docs/ADAPTERS.md` | 다른 에이전트를 붙일 때의 계약과 손댈 곳 | OpenCode는 하지 않음 |
 | `docs/superpowers/specs/2026-11-17-perch-design.md` | 설계 문서. 성능 기준은 9절 10번 | 메모리 기준 500MB로 변경됨 |
 | `docs/superpowers/plans/` | 단계별 계획. 2단계(`phase2-tauri-pty`), 3단계(`phase3-hermes`: 확인된 Hermes 사실 포함) | 2·3단계 완료 |
@@ -125,7 +125,7 @@ npm run tauri build   # 릴리스 exe와 설치 파일
 
 ## 6. 다음에 할 일
 
-**릴리스.** 최신은 `v0.15.0`(칸·서브에이전트 그래프 크기 조절, Oh My Pi 토큰 사용량, 링크 열기·복사, 대기 메시지 취소, 복사한 파일 붙여 넣기)이고 릴리스 노트는 `docs/releases/v0.15.0.md`다. 직전 `v0.14.0`의 노트는 `docs/releases/v0.14.0.md`다. 이전 `v0.1.0`은 2026-11-18에 [Releases](https://github.com/Isaac-Lee/Perch/releases)에 게시됐다 (`Perch_0.1.0_x64-setup.exe`, `Perch_0.1.0_aarch64.dmg`). 태그 빌드는 초안 릴리스에 설치 파일을 붙이고, 확인 뒤 `gh release edit v<버전> --draft=false --latest`로 게시한다. 다음 버전은 `tauri.conf.json`, `Cargo.toml`(앱과 `hook/`), `package.json`과 두 lock 파일의 버전을 올리고 `v<버전>` 태그를 push하면 같은 과정이 돈다. v0.3.0 준비 커밋도 이 파일들만 고쳤다. 버전 번호는 `docs/VERSIONING.md` 규칙을 따른다.
+**릴리스.** 최신은 `v0.15.0`(칸·서브에이전트 그래프 크기 조절, Oh My Pi 토큰 사용량, 링크 열기·복사, 대기 메시지 취소, 복사한 파일 붙여 넣기)이고 릴리스 노트는 `docs/releases/v0.15.0.md`다. 직전 `v0.14.0`의 노트는 `docs/releases/v0.14.0.md`다. 이전 `v0.1.0`은 2026-11-18에 [Releases](https://github.com/Isaac-Lee/Perch/releases)에 게시됐다 (`Perch_0.1.0_x64-setup.exe`, `Perch_0.1.0_aarch64.dmg`). 태그 빌드는 설치 파일을 붙인 릴리스를 바로 게시한다(v0.16.0부터. v0.15.0까지는 초안을 만들고 `gh release edit`으로 게시했다). 다음 버전은 `tauri.conf.json`, `Cargo.toml`(앱과 `hook/`), `package.json`과 두 lock 파일의 버전을 올리고 `v<버전>` 태그를 push하면 같은 과정이 돈다. v0.3.0 준비 커밋도 이 파일들만 고쳤다. 버전 번호는 `docs/VERSIONING.md` 규칙을 따른다.
 
 - 라이선스는 MIT + Commons Clause다 (`LICENSE`). 회사 내부 사용은 허용, 판매는 금지 (사용자 결정, 2026-11-18).
 - Intel 맥용 빌드는 없다. 필요하면 워크플로 matrix에 줄을 추가한다.
