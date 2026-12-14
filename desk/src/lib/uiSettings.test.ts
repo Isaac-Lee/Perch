@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived } from "./uiSettings";
+import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadPaneSizes, savePaneSizes, loadGraphSize, saveGraphSize, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived } from "./uiSettings";
 
 test("pushRecent moves to front, dedupes, caps at 8", () => {
   expect(pushRecent(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
@@ -76,6 +76,22 @@ test("loadPaneLayout validates stored layout", () => {
   savePaneLayout([["a"], ["b", "c"]]);
   expect(loadPaneLayout()).toEqual([["a"], ["b", "c"]]);
   for (const bad of ['"x"', "[1]", '[["a"],[]]', '[["a",2]]', "{}"]) { store["perch.paneLayout.main"] = bad; expect(loadPaneLayout()).toEqual([]); }
+  vi.unstubAllGlobals();
+});
+
+test("pane sizes and graph size round-trip and reject junk", () => {
+  const store: Record<string, string> = {};
+  vi.stubGlobal("localStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
+  expect(loadPaneSizes()).toEqual([]);
+  savePaneSizes([[0.4, null], null]);
+  expect(loadPaneSizes()).toEqual([[0.4, null], null]);
+  store["perch.paneSizes.main"] = '[[-1,"x"],5]';
+  expect(loadPaneSizes()).toEqual([[null, null], null]);
+  expect(loadGraphSize("right")).toBeNull();
+  saveGraphSize("right", 500); saveGraphSize("bottom", 200);
+  expect([loadGraphSize("right"), loadGraphSize("bottom")]).toEqual([500, 200]);
+  saveGraphSize("right", null);
+  expect([loadGraphSize("right"), loadGraphSize("bottom")]).toEqual([null, 200]);
   vi.unstubAllGlobals();
 });
 

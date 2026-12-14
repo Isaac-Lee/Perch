@@ -69,6 +69,15 @@ export const loadPaneLayout = (): string[][] => {
   return Array.isArray(v) && v.every((c) => Array.isArray(c) && c.length > 0 && c.every((x) => typeof x === "string")) ? (v as string[][]) : [];
 };
 export const savePaneLayout = (l: string[][]) => write(layoutKey(), l);
+// Size weights per open pane position ([width of its column, height in the column], null = unset), parallel to the layout above.
+const sizesKey = () => `perch.paneSizes.${WINDOW}`;
+export type SavedSizes = ([number | null, number | null] | null)[];
+export const loadPaneSizes = (): SavedSizes => {
+  const v = read<unknown>(sizesKey(), []);
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+  return Array.isArray(v) ? v.map((e) => (Array.isArray(e) ? [num(e[0]), num(e[1])] : null)) : [];
+};
+export const savePaneSizes = (s: SavedSizes) => write(sizesKey(), s);
 
 export interface NewPaneDefaults { agent: AgentKind; cwd: string; view: PaneView }
 export const loadNewPane = (firstFolder: string): NewPaneDefaults => {
@@ -107,5 +116,8 @@ export const saveNewPane =(v: NewPaneDefaults) => write("perch.newPane", v);
 /** User-chosen dock of the subagent graph; null = automatic by pane width. */
 export const loadGraphDock = (): "right" | "bottom" | null => { const v = read<unknown>("perch.graphDock", null); return v === "right" || v === "bottom" ? v : null; };
 export const saveGraphDock = (d: "right" | "bottom") => write("perch.graphDock", d);
+/** Dragged size of the graph panel in px (width when docked right, height when bottom); null = the CSS default. */
+export const loadGraphSize = (d: "right" | "bottom"): number | null => { const n = read<Record<string, unknown>>("perch.graphSize", {})?.[d]; return typeof n === "number" && n > 0 ? n : null; };
+export const saveGraphSize = (d: "right" | "bottom", n: number | null) => write("perch.graphSize", { right: loadGraphSize("right"), bottom: loadGraphSize("bottom"), [d]: n });
 export const loadGraphShowDone = (): boolean => read<unknown>("perch.graphShowDone", false) === true;
 export const saveGraphShowDone = (v: boolean) => write("perch.graphShowDone", v);

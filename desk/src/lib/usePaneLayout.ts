@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { maxColsFor, movePane, reconcile, type DropTarget, type Layout } from "./grid";
-import { loadPaneLayout, savePaneLayout } from "./uiSettings";
+import { maxColsFor, movePane, reconcile, type DropTarget, type Layout, type Sizes } from "./grid";
+import { loadPaneLayout, loadPaneSizes, savePaneLayout, savePaneSizes } from "./uiSettings";
 
 /** The user's pane arrangement, kept in step with the open panes. The layout is derived on render (so a new
  *  pane is placed in the same render it appears) and written back to state, which pins it against later
@@ -11,13 +11,17 @@ export function usePaneLayout(paneIds: string[], width: number) {
   const [stored, setStored] = useState<Layout>([]);
   const [saved, setSaved] = useState<Layout | null>(loadPaneLayout); // last run's layout as pane positions; mapped onto the first pane set
   const key = paneIds.join("\0");
+  const [storedSizes, setSizes] = useState<Sizes>({});
+  const [savedSizes, setSavedSizes] = useState(loadPaneSizes); // same position mapping as `saved`
+  const sizes = useMemo<Sizes>(() => (saved ? Object.fromEntries(savedSizes.flatMap((e, i) => (e && paneIds[i] ? [[paneIds[i], { w: e[0] ?? undefined, h: e[1] ?? undefined }]] : []))) : storedSizes), [storedSizes, savedSizes, saved, key]); // eslint-disable-line react-hooks/exhaustive-deps
   const layout = useMemo(() => {
     if (!ready) return stored;
     const base = saved ? saved.map((c) => c.map((i) => paneIds[Number(i)]).filter(Boolean)).filter((c) => c.length) : stored;
     return reconcile(base, paneIds, maxCols);
   }, [stored, saved, key, maxCols, ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (ready && layout !== stored) { setStored(layout); setSaved(null); } }, [layout, stored, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ready && layout !== stored) { setStored(layout); setSizes(sizes); setSaved(null); setSavedSizes([]); } }, [layout, stored, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready) savePaneLayout(layout.map((c) => c.map((id) => String(paneIds.indexOf(id))))); }, [layout, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ready) savePaneSizes(paneIds.map((id) => (sizes[id] ? [sizes[id].w ?? null, sizes[id].h ?? null] : null))); }, [sizes, layout, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (id: string, target: DropTarget) => setStored(movePane(layout, id, target));
-  return { layout, move, order: useMemo(() => layout.flat(), [layout]) };
+  return { layout, sizes, resize: setSizes, move, order: useMemo(() => layout.flat(), [layout]) };
 }

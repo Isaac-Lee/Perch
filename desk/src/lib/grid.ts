@@ -2,7 +2,6 @@
 export type Layout = string[][];
 export type Side = "left" | "right" | "top" | "bottom";
 export interface DropTarget { id: string; side: Side }
-export interface Placement { col: number; row: number; rowSpan: number }
 
 // ponytail: tuning knob - narrowest a column may get before new panes stack instead of adding a column (380 fits 4 columns in a 1600px stage)
 export const MIN_COL_WIDTH = 380;
@@ -40,12 +39,45 @@ export function movePane(layout: Layout, id: string, target: DropTarget): Layout
   return same(out, layout) ? layout : out;
 }
 
-const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+/** Size weights per pane id: `w` = width of the column it sits in, `h` = height inside its column. Missing = filled in. */
+export type Sizes = Record<string, { w?: number; h?: number }>;
+export interface Box { x0: number; x1: number; y0: number; y1: number }
 
-/** CSS grid placement (0-based) without changing the DOM: rows = lcm of column lengths. */
-export function placements(layout: Layout): { cols: number; rows: number; cells: Record<string, Placement> } {
-  const rows = layout.reduce((l, c) => (l * c.length) / gcd(l, c.length), 1);
-  const cells: Record<string, Placement> = {};
-  layout.forEach((c, col) => c.forEach((id, i) => { const rowSpan = rows / c.length; cells[id] = { col, row: i * rowSpan, rowSpan }; }));
-  return { cols: layout.length, rows: layout.length ? rows : 0, cells };
+/** Fill gaps with the mean of the known weights and normalise to fractions that sum to 1. */
+export function fracs(raw: (number | undefined)[]): number[] {
+  const known = raw.filter((x): x is number => x != null && x > 0);
+  const fill = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1;
+  const w = raw.map((x) => (x != null && x > 0 ? x : fill));
+  const sum = w.reduce((a, b) => a + b, 0);
+  return w.map((x) => x / sum);
+}
+export const colFracs = (layout: Layout, sizes: Sizes) => fracs(layout.map((c) => c.map((id) => sizes[id]?.w).find((x) => x != null)));
+export const rowFracs = (col: string[], sizes: Sizes) => fracs(col.map((id) => sizes[id]?.h));
+const edgesOf = (f: number[]) => f.reduce((e, x) => (e.push(e[e.length - 1] + x), e), [0]);
+
+/** Move the border after cell `i` to absolute position `to` (0..1). Cells on each side keep their ratios among
+ *  themselves; none drops below `min` (shrunk if the cells were already smaller, so nothing jumps). */
+export function dragEdge(f: number[], i: number, to: number, min: number): number[] {
+  const p = f.slice(0, i + 1).reduce((a, b) => a + b, 0);
+  const minL = Math.min(...f.slice(0, i + 1)), minR = Math.min(...f.slice(i + 1));
+  const m = Math.min(min, minL, minR);
+  const q = Math.min(Math.max(to, (p * m) / minL), 1 - ((1 - p) * m) / minR);
+  return f.map((x, k) => (k <= i ? (x * q) / p : (x * (1 - q)) / (1 - p)));
+}
+
+/** Write fractions back into Sizes: `col` null = one width per column, else one height per cell of column `col`. */
+export function withFracs(layout: Layout, sizes: Sizes, col: number | null, f: number[]): Sizes {
+  const next = { ...sizes };
+  if (col === null) layout.forEach((c, k) => c.forEach((id) => { next[id] = { ...next[id], w: f[k] }; }));
+  else layout[col].forEach((id, k) => { next[id] = { ...next[id], h: f[k] }; });
+  return next;
+}
+
+/** Pane rectangles as 0..1 fractions of the grid, plus border positions (colEdges, and rowEdges per column). */
+export function boxes(layout: Layout, sizes: Sizes) {
+  const colEdges = edgesOf(colFracs(layout, sizes));
+  const rowEdges = layout.map((c) => edgesOf(rowFracs(c, sizes)));
+  const cells: Record<string, Box> = {};
+  layout.forEach((c, ci) => c.forEach((id, i) => { cells[id] = { x0: colEdges[ci], x1: colEdges[ci + 1], y0: rowEdges[ci][i], y1: rowEdges[ci][i + 1] }; }));
+  return { cells, colEdges, rowEdges };
 }

@@ -39,8 +39,8 @@ function Card({ n, now, Icon, light, rootAct, kids }: { n: GNode; kids: number; 
 }
 
 /** Graph panel docked in a pane: root session -> delegate_task rows -> background tasks. 1 s tick only while something runs. */
-export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDock, onClose, onFocusSession, rootAct }: {
-  pane: Pane; rootAct?: Activity; rootLabel: string; title: string; data: PaneGraphData; dock: "right" | "bottom"; onDock: (d: "right" | "bottom") => void; onClose: () => void; onFocusSession: (id: string) => void;
+export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDock, size, onSize, onClose, onFocusSession, rootAct }: {
+  pane: Pane; rootAct?: Activity; rootLabel: string; title: string; data: PaneGraphData; dock: "right" | "bottom"; onDock: (d: "right" | "bottom") => void; size: number | null; onSize: (n: number | null, done: boolean) => void; onClose: () => void; onFocusSession: (id: string) => void;
 }) {
   const running = runningCount(data);
   const [now, setNow] = useState(() => Date.now());
@@ -89,9 +89,22 @@ export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDo
     const up = () => { stop(); if (on && to) onDock(to); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", stop);
   };
+  // drag the border toward the pane body: width when docked right, height when bottom; double-click = default size
+  const startResize = (e: React.PointerEvent) => {
+    const body = el.current?.parentElement; if (!body) return;
+    e.preventDefault();
+    const r = body.getBoundingClientRect(); let last: number | null = null;
+    const move = (m: PointerEvent) => {
+      last = Math.round(dock === "right" ? Math.min(Math.max(r.right - m.clientX, 200), Math.max(200, r.width - 240)) : Math.min(Math.max(r.bottom - m.clientY, 180), Math.max(180, r.height - 120)));
+      onSize(last, false);
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); if (last != null) onSize(last, true); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
   const aid = `sg-arrow-${pane.id}`;
   return (
-    <aside ref={el} className={`sg ${dock}`} aria-label="Subagents" tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+    <aside ref={el} className={`sg ${dock}`} style={size ? { [dock === "right" ? "width" : "height"]: size } : undefined} aria-label="Subagents" tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+      <div className="sg-resize" role="separator" aria-orientation={dock === "right" ? "vertical" : "horizontal"} aria-label="Resize subagent view" onPointerDown={startResize} onDoubleClick={() => onSize(null, true)} />
       <div className="sg-head" onPointerDown={startDrag} onMouseDown={(e) => { if (!(e.target as Element).closest("button")) e.preventDefault(); }}><span className="ellipsis">{data.subagents.length || !data.background.length ? "Subagents" : "Background"}{head && ` · ${head}`}</span><span className="grow" />{finished > 0 && <button className="sg-done-btn" aria-pressed={showDone} title={showDone ? "끝난 작업을 숨깁니다." : "숨긴 끝난 작업을 보여줍니다."} onClick={toggleDone}>{showDone ? "완료 숨기기" : `완료 ${shown.hidden}개 보기`}</button>}<button className="icon-btn" aria-label="Close" onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); onClose(); }} onClick={(e) => { e.stopPropagation(); if (e.detail === 0) onClose(); }}><X size={16} strokeWidth={1.5} /></button></div>
       <div className="sg-scroll" ref={box}>
         {w > 0 && (

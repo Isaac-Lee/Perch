@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { maxColsFor, movePane, placements, reconcile, type Layout } from "./grid";
+import { withFracs, boxes, dragEdge, fracs, maxColsFor, movePane, reconcile, type Layout } from "./grid";
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`);
 
@@ -51,14 +51,35 @@ test("movePane: self drop, no-op positions, same column, emptying a column", () 
   expect(movePane([["a"], ["b"]], "a", { id: "b", side: "bottom" })).toEqual([["b", "a"]]);
 });
 
-test("placements", () => {
-  expect(placements([])).toEqual({ cols: 0, rows: 0, cells: {} });
-  expect(placements([["a"]])).toEqual({ cols: 1, rows: 1, cells: { a: { col: 0, row: 0, rowSpan: 1 } } });
-  expect(placements([["a", "b"], ["c"]])).toEqual({ cols: 2, rows: 2, cells: { a: { col: 0, row: 0, rowSpan: 1 }, b: { col: 0, row: 1, rowSpan: 1 }, c: { col: 1, row: 0, rowSpan: 2 } } });
-  const p = placements([["a", "b"], ["c", "d", "e"]]);
-  expect(p.rows).toBe(6);
-  expect(p.cells).toEqual({
-    a: { col: 0, row: 0, rowSpan: 3 }, b: { col: 0, row: 3, rowSpan: 3 },
-    c: { col: 1, row: 0, rowSpan: 2 }, d: { col: 1, row: 2, rowSpan: 2 }, e: { col: 1, row: 4, rowSpan: 2 },
-  });
+test("boxes: equal by default, weights per column and per cell", () => {
+  const b = boxes([["a", "b"], ["c"]], {});
+  expect(b.cells.a).toEqual({ x0: 0, x1: 0.5, y0: 0, y1: 0.5 });
+  expect(b.cells.c).toEqual({ x0: 0.5, x1: 1, y0: 0, y1: 1 });
+  const s = boxes([["a", "b"], ["c"]], { a: { w: 3, h: 3 }, b: { h: 1 }, c: { w: 1 } });
+  expect(s.cells.a).toEqual({ x0: 0, x1: 0.75, y0: 0, y1: 0.75 });
+  expect(s.cells.b.y0).toBe(0.75);
+  expect(boxes([], {}).colEdges).toEqual([0]);
+});
+
+test("withFracs: rows get one h per cell, columns one w per column", () => {
+  const l: Layout = [["a", "b", "c"], ["d"]];
+  const r = withFracs(l, {}, 0, [0.2, 0.3, 0.5]);
+  expect([r.a.h, r.b.h, r.c.h]).toEqual([0.2, 0.3, 0.5]);
+  const c = withFracs(l, r, null, [0.6, 0.4]);
+  expect([c.a.w, c.c.w, c.d.w]).toEqual([0.6, 0.6, 0.4]);
+  expect(c.b.h).toBe(0.3);
+});
+
+test("fracs fills missing weights with the mean", () => {
+  expect(fracs([1, undefined, 3]).map((x) => +x.toFixed(3))).toEqual([0.167, 0.333, 0.5]);
+});
+
+test("dragEdge: border follows the pointer, sides keep their ratios, min holds", () => {
+  const f = dragEdge([0.25, 0.25, 0.5], 0, 0.4, 0.1);
+  expect(f[0]).toBeCloseTo(0.4);
+  expect(f[1] / f[2]).toBeCloseTo(0.5);
+  expect(f.reduce((a, b) => a + b, 0)).toBeCloseTo(1);
+  expect(dragEdge([0.5, 0.5], 0, 0.01, 0.2)[0]).toBeCloseTo(0.2);
+  expect(dragEdge([0.5, 0.5], 0, 0.99, 0.2)[1]).toBeCloseTo(0.2);
+  expect(dragEdge([0.05, 0.95], 0, 0.0, 0.2)[0]).toBeCloseTo(0.05); // already under min: no jump
 });
