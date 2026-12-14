@@ -528,7 +528,11 @@ pub fn usage_history_from(db: &Path) -> Vec<SessionInfo> {
 #[tauri::command]
 pub async fn usage_history() -> Result<Vec<SessionInfo>, String> {
     let db = crate::hermes::home().join("state.db");
-    tauri::async_runtime::spawn_blocking(move || usage_history_from(&db)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut v = usage_history_from(&db);
+        v.extend(crate::omp::usage_history_from(&crate::omp::sessions_root()));
+        v
+    }).await.map_err(|e| e.to_string())
 }
 
 /// Stop / resync follow-up (`delay_ms` 0 = now): after the interrupt had a moment to produce its own `on_session_end`, a file that still shows

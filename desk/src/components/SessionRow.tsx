@@ -4,7 +4,7 @@ import { displayState, isBackgroundId, sessionTitle, shownSeconds } from "../lib
 import { fmtElapsed, stateLabel } from "../lib/format";
 import { fmtTok, totalTokens } from "../lib/usage";
 
-export const agentName = (a: AgentKind) => (a === "hermes" ? "Hermes" : a === "opencode" ? "OpenCode" : "Shell");
+export const agentName = (a: AgentKind) => (a === "hermes" ? "Hermes" : a === "opencode" ? "OpenCode" : a === "omp" ? "Oh My Pi" : "Shell");
 
 const TONE = { running: "ok", thinking: "ok", tool: "ok", approval: "warn", question: "warn", reply: "warn", done: "ok", ready: "muted", plain: "muted", closed: "muted", stale: "muted" } as const;
 export const TODO_ICON: Record<Todo["status"], typeof Circle> = { done: CircleCheck, in_progress: CircleDot, pending: Circle };
