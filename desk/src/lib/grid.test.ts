@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { boxes, dragEdge, fracs, maxColsFor, movePane, reconcile, type Layout } from "./grid";
+import { withFracs, boxes, dragEdge, fracs, maxColsFor, movePane, reconcile, type Layout } from "./grid";
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`);
 
@@ -59,6 +59,15 @@ test("boxes: equal by default, weights per column and per cell", () => {
   expect(s.cells.a).toEqual({ x0: 0, x1: 0.75, y0: 0, y1: 0.75 });
   expect(s.cells.b.y0).toBe(0.75);
   expect(boxes([], {}).colEdges).toEqual([0]);
+});
+
+test("withFracs: rows get one h per cell, columns one w per column", () => {
+  const l: Layout = [["a", "b", "c"], ["d"]];
+  const r = withFracs(l, {}, 0, [0.2, 0.3, 0.5]);
+  expect([r.a.h, r.b.h, r.c.h]).toEqual([0.2, 0.3, 0.5]);
+  const c = withFracs(l, r, null, [0.6, 0.4]);
+  expect([c.a.w, c.c.w, c.d.w]).toEqual([0.6, 0.6, 0.4]);
+  expect(c.b.h).toBe(0.3);
 });
 
 test("fracs fills missing weights with the mean", () => {

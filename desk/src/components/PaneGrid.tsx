@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef } from "react";
 import type { Pane as PaneT, Session } from "../lib/types";
-import { boxes, colFracs, dragEdge, rowFracs, type DropTarget, type Layout, type Sizes } from "../lib/grid";
+import { boxes, colFracs, dragEdge, rowFracs, withFracs, type DropTarget, type Layout, type Sizes } from "../lib/grid";
 import { usePaneDrag } from "../lib/usePaneDrag";
 import { useBackgroundTasks } from "../lib/liveBackground";
 import { isBackgroundId } from "../lib/groups";
@@ -22,21 +22,13 @@ export default function PaneGrid({ panes, layout, sizes, onSizes, onMove, sessio
     e.preventDefault();
     const r = gridRef.current!.getBoundingClientRect(), horiz = col === null;
     const f0 = horiz ? colFracs(layout, sizes) : rowFracs(layout[col], sizes);
-    const apply = (f: number[]) => {
-      const next = { ...sizes };
-      (horiz ? layout : [layout[col]]).forEach((c, k) => c.forEach((id) => { next[id] = { ...next[id], [horiz ? "w" : "h"]: f[k] }; }));
-      onSizes(next);
-    };
+    const apply = (f: number[]) => onSizes(withFracs(layout, sizes, col, f));
     const move = (m: PointerEvent) => apply(dragEdge(f0, i, horiz ? (m.clientX - r.left) / r.width : (m.clientY - r.top) / r.height, horiz ? MIN_W / r.width : MIN_H / r.height));
     const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  const equal = (col: number | null) => {
-    const next = { ...sizes };
-    (col === null ? layout : [layout[col]]).forEach((c) => c.forEach((id) => { next[id] = { ...next[id], [col === null ? "w" : "h"]: 1 / (col === null ? layout.length : layout[col].length) }; }));
-    onSizes(next);
-  };
+  const equal = (col: number | null) => { const n = col === null ? layout.length : layout[col].length; onSizes(withFracs(layout, sizes, col, Array(n).fill(1 / n))); };
   const { drag, onPointerDown } = usePaneDrag(onMove);
   const down = useRef(onPointerDown); down.current = onPointerDown;
   const dragStart = useCallback((e: React.PointerEvent<HTMLElement>, id: string) => down.current(e, id), []);

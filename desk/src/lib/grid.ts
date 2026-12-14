@@ -65,6 +65,14 @@ export function dragEdge(f: number[], i: number, to: number, min: number): numbe
   return f.map((x, k) => (k <= i ? (x * q) / p : (x * (1 - q)) / (1 - p)));
 }
 
+/** Write fractions back into Sizes: `col` null = one width per column, else one height per cell of column `col`. */
+export function withFracs(layout: Layout, sizes: Sizes, col: number | null, f: number[]): Sizes {
+  const next = { ...sizes };
+  if (col === null) layout.forEach((c, k) => c.forEach((id) => { next[id] = { ...next[id], w: f[k] }; }));
+  else layout[col].forEach((id, k) => { next[id] = { ...next[id], h: f[k] }; });
+  return next;
+}
+
 /** Pane rectangles as 0..1 fractions of the grid, plus border positions (colEdges, and rowEdges per column). */
 export function boxes(layout: Layout, sizes: Sizes) {
   const colEdges = edgesOf(colFracs(layout, sizes));
