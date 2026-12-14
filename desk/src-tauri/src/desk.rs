@@ -481,6 +481,19 @@ pub async fn home_dir() -> Result<String, String> {
     std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).map_err(|e| e.to_string())
 }
 
+/// File paths currently copied on the OS clipboard (Explorer CF_HDROP / Finder file URLs). The WebView's File objects carry no path.
+#[tauri::command]
+pub async fn clipboard_files() -> Result<Vec<String>, String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        use clipboard_rs::{Clipboard, ClipboardContext};
+        let ctx = ClipboardContext::new().map_err(|e| e.to_string())?;
+        Ok(ctx.get_files().unwrap_or_default())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Ok(Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

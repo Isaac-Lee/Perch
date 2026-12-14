@@ -30,8 +30,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   onCompleteSlash?: (text: string) => Promise<SlashResult>;
 }) {
   const [text, setText] = useState("");
-  const [files, setFiles] = useState<string[]>([]); // attached file paths: sent as text, never uploaded
-  const { atts, uploading, err, setErr, remove, reset, onPaste, onPick } = useAttachments(onAttach);
+  const { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, onPaste, onPick } = useAttachments(onAttach);
   const ref = useRef<HTMLTextAreaElement>(null);
   // one menu at a time: the model menu (loading / ready / error) or the effort menu
   const [menu, setMenu] = useState<"closed" | "loading" | "ready" | "error" | "effort">("closed");
@@ -209,7 +208,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={onPick} />
           <button className="chat-icon-btn" aria-label="Attach image" title="이미지 첨부" disabled={disabled} onClick={() => fileRef.current?.click()}><Plus size={16} strokeWidth={1.75} /></button>
           {isTauri && <button className="chat-icon-btn" aria-label="Attach file" title="파일 첨부 (경로만 보냅니다)" disabled={disabled}
-            onClick={() => pickFiles().then((p) => setFiles((l) => [...l, ...p.filter((x) => !l.includes(x))]), (x) => setErr(msg(x)))}><Paperclip size={15} strokeWidth={1.75} /></button>}
+            onClick={() => pickFiles().then((p) => addPaths(p), (x) => setErr(msg(x)))}><Paperclip size={15} strokeWidth={1.75} /></button>}
           <div className="chat-input">
           {!text && !composing && <span className="chat-ph" aria-hidden="true">메시지 입력 — Enter 전송, Shift+Enter 줄바꿈, / 명령</span>}
           <textarea

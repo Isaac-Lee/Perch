@@ -3,7 +3,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { openUrl } from "../lib/backend";
 import { fmtElapsed } from "../lib/format";
 import { type Att, type ChatItem, type SubagentLive, type ToolGroup, type ToolItem, type UserActionState } from "../lib/chatSession";
-import { imageMime } from "../lib/composer";
+import { imageMime, withFiles } from "../lib/composer";
 import { highlight } from "../lib/highlight";
 import { useAttachments } from "../lib/useAttachments";
 import { Markdown, artLines, isArt, tidyArt } from "../lib/markdown";
@@ -46,7 +46,7 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
   const att = useAttachments(actions?.onAttach ?? (() => Promise.reject(new Error("연결되지 않았습니다"))));
   const fileRef = useRef<HTMLInputElement>(null);
   const atts = att.atts.map(({ path, mime, kept }) => ({ path, mime, ...(kept ? { kept } : {}) }));
-  const busy = (!draft.trim() && !att.atts.length) || att.uploading > 0 || off;
+  const busy = (!draft.trim() && !att.atts.length && !att.files.length) || att.uploading > 0 || off;
   const done = () => { setMode(""); att.reset(); };
   const confirm = (go: () => void) => (
     <div className="chat-act-confirm" role="alert">
@@ -61,21 +61,27 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
         {mode === "edit" || mode === "ask-overwrite" ? (
           <div className="chat-edit">
             <textarea className="chat-edit-text" value={draft} autoFocus rows={Math.min(8, draft.split("\n").length + 1)} onChange={(e) => setDraft(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === "Escape") done(); }} />
-            {(att.atts.length > 0 || att.uploading > 0 || att.err) && <div className="chat-thumbs">
+            {(att.atts.length > 0 || att.files.length > 0 || att.uploading > 0 || att.err) && <div className="chat-thumbs">
               {att.atts.map((a) => (
                 <div className="chat-thumb" key={a.key}>
                   {a.url ? <img src={a.url} alt="" /> : <span className="chat-thumb-name" title={a.path}>{a.path.split(/[\\/]/).pop()}</span>}
                   <button className="chat-thumb-x" aria-label="Remove attachment" onClick={() => att.remove(a)}>×</button>
                 </div>
               ))}
+              {att.files.map((f) => (
+                <div className="chat-thumb" key={f} title={f}>
+                  <span className="chat-thumb-name">{f.split(/[\\/]/).pop()}</span>
+                  <button className="chat-thumb-x" aria-label="Remove file" onClick={() => att.setFiles((l) => l.filter((x) => x !== f))}>×</button>
+                </div>
+              ))}
               {(att.uploading > 0 || att.err) && <span className="chat-composer-err">{att.uploading > 0 ? "이미지 올리는 중…" : att.err}</span>}
             </div>}
-            {mode === "ask-overwrite" ? confirm(() => actions?.onOverwrite(draft, atts)) : (
+            {mode === "ask-overwrite" ? confirm(() => actions?.onOverwrite(withFiles(draft, att.files), atts)) : (
               <div className="chat-act-row">
                 <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={att.onPick} />
                 <button className="btn" aria-label="Attach image" title="이미지 첨부" disabled={off} onClick={() => fileRef.current?.click()}><Plus size={12} strokeWidth={1.75} /></button>
                 <button className="btn" disabled={busy} title={off ? why : att.uploading > 0 ? "이미지를 올리는 중입니다" : "이 메시지부터 덮어씁니다"} onClick={() => setMode("ask-overwrite")}>여기서 덮어쓰기</button>
-                <button className="btn" disabled={busy || noFork} title={noFork ? forkWhy : off ? why : att.uploading > 0 ? "이미지를 올리는 중입니다" : "새 세션으로 포크해 보냅니다"} onClick={() => { const a = atts; done(); actions?.onFork(draft, true, a); }}>포크해서 보내기</button>
+                <button className="btn" disabled={busy || noFork} title={noFork ? forkWhy : off ? why : att.uploading > 0 ? "이미지를 올리는 중입니다" : "새 세션으로 포크해 보냅니다"} onClick={() => { const a = atts; done(); actions?.onFork(withFiles(draft, att.files), true, a); }}>포크해서 보내기</button>
                 <button className="btn" onClick={done}>취소</button>
               </div>
             )}
