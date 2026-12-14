@@ -13,6 +13,9 @@ export async function pickFolder(): Promise<string | null> {
   return typeof p === "string" ? p : null;
 }
 
+/** Tauri: file paths currently copied on the OS clipboard (Explorer/Finder Ctrl+C); empty elsewhere. */
+export const clipboardFiles = () => invoke<string[]>("clipboard_files");
+
 /** Tauri: 네이티브 파일 선택창(여러 개). 브라우저나 취소: 빈 배열. */
 export async function pickFiles(): Promise<string[]> {
   if (!isTauri) return [];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64, withFiles } from "./composer";
+import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64, withFiles, mergePaths } from "./composer";
 
 describe("composer", () => {
   it("withFiles puts paths after the text, one per line", () => {
@@ -95,5 +95,9 @@ describe("prompt history", () => {
   it("ignored cases", () => {
     for (const o of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { menuOpen: true }, { key: "a" }])
       expect(historyStep({ ...base, ...o })).toBeNull();
+  });
+
+  it("mergePaths drops duplicates, old and new", () => {
+    expect(mergePaths(["a"], ["b", "a", "b", "c"])).toEqual(["a", "b", "c"]);
   });
 });

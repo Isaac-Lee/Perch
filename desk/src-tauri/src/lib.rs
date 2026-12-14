@@ -33,6 +33,7 @@ pub fn run() {
       desk::window_new,
       desk::window_focus,
       desk::pane_focus,
+      desk::clipboard_files,
       desk::session_approve,
       desk::pane_set_session,
       gateway::chat_connect,
