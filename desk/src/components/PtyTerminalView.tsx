@@ -1,12 +1,15 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { termTheme, onThemeChange } from "../lib/theme";
 import { TermCtx, fontStack, loadWebgl } from "../lib/termSettings";
 import { attachScrollReveal } from "../lib/useScrollReveal";
 import { openUrl, paneAttach, paneResize, paneWrite } from "../lib/backend";
+import { cleanUrl } from "../lib/url";
+import LinkMenu, { type LinkMenuState } from "./LinkMenu";
 import type { AgentKind } from "../lib/types";
 
 // A terminal cannot carry image bytes, so an image-only paste sends the key that makes the agent read the OS clipboard itself
@@ -20,6 +23,7 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
   cfgRef.current = cfg;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const [menu, setMenu] = useState<LinkMenuState>(null);
   const api = useRef<{ term: Terminal; fit: () => void } | null>(null);
 
   useEffect(() => {
@@ -41,6 +45,14 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         term.loadAddon(fitAddon);
         term.loadAddon(new Unicode11Addon());
         term.unicode.activeVersion = "11";
+        // plain-text http(s) URLs: click opens, right-click offers Open / Copy
+        let hovered = "";
+        term.loadAddon(new WebLinksAddon((_e, uri) => { const u = cleanUrl(uri); if (u) openUrl(u).catch(console.error); }, {
+          hover: (_e, text) => { hovered = cleanUrl(text); },
+          leave: () => { hovered = ""; },
+        }));
+        const onCtx = (e: MouseEvent) => { if (hovered) { e.preventDefault(); e.stopPropagation(); setMenu({ url: hovered, x: e.clientX, y: e.clientY }); } };
+        el.addEventListener("contextmenu", onCtx, true);
         term.open(el);
         loadWebgl(term);
         const fit = () => { if (el.clientWidth > 0 && el.clientHeight > 0) fitAddon.fit(); };
@@ -82,7 +94,7 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         ro.observe(el);
         api.current = { term, fit };
         if (focusedRef.current) term.focus();
-        cleanup = () => { offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
+        cleanup = () => { el.removeEventListener("contextmenu", onCtx, true); offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
       });
     return () => { dead = true; cleanup(); };
   }, [paneId, agent]);
@@ -98,5 +110,5 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
     document.fonts.load(`${cfg.fontSize}px "${cfg.fontFamily}"`).then(() => { if (api.current === a) { a.fit(); a.term.refresh(0, a.term.rows - 1); } }, () => {});
   }, [cfg]);
 
-  return <div className="term" ref={ref} />;
+  return <><div className="term" ref={ref} />{menu && <LinkMenu menu={menu} onClose={() => setMenu(null)} />}</>;
 }
