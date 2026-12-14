@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { highlight } from "./highlight";
 import { prettify } from "./prettify";
+import { cleanUrl } from "./url";
+import LinkMenu, { type LinkMenuState } from "../components/LinkMenu";
 
 export type Block =
   | { t: "p"; text: string } | { t: "h"; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
@@ -270,8 +272,8 @@ function inline(s: string, onLink: OnLink): ReactNode[] {
     } else if (c === "h" && !isAlnum(s[i - 1])) {
       const m = /^https?:\/\/[^\s<>]+/i.exec(s.slice(i, i + 2048));
       if (m) {
-        const url = m[0].replace(/[.,;:!?)\]'"]+$/, "");
-        if (/^https?:\/\/\S/i.test(url)) { push(link(url, url, k, onLink)); i += url.length; continue; }
+        const url = cleanUrl(m[0]);
+        if (url) { push(link(url, url, k, onLink)); i += url.length; continue; }
       }
     }
     buf += c;
@@ -336,5 +338,18 @@ function render(blocks: Block[], onLink: OnLink): ReactNode[] {
 }
 
 export function Markdown({ text, onLink }: { text: string; onLink: (url: string) => void }) {
-  return <div className="md">{render(parseBlocks(text), onLink)}</div>;
+  const [menu, setMenu] = useState<LinkMenuState>(null);
+  const onContextMenu = (e: React.MouseEvent) => {
+    const a = (e.target as HTMLElement).closest?.("a[href]");
+    const url = a && cleanUrl(a.getAttribute("href") ?? "");
+    if (!url) return;
+    e.preventDefault();
+    setMenu({ url, x: e.clientX, y: e.clientY });
+  };
+  return (
+    <div className="md" onContextMenu={onContextMenu}>
+      {render(parseBlocks(text), onLink)}
+      {menu && <LinkMenu menu={menu} onClose={() => setMenu(null)} />}
+    </div>
+  );
 }

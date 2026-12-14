@@ -874,6 +874,16 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           (e) => readmit(`바로 전달하지 못해 다시 대기열에 넣었습니다: ${e instanceof Error ? e.message : String(e)}`));
       }, fail);
     },
+    /** X on a queued card: cancels the admission and puts the text back in the composer; anything but "cancelled" keeps the card. */
+    cancelQueued(id: string) {
+      const rpc = rpcRef.current, sid = stateRef.current.sessionId, q = stateRef.current.queued.find((x) => x.id === id);
+      if (!rpc || !sid || !q?.admissionId || q.steering) return;
+      rpc.request<{ outcome?: string }>("prompt.cancel", { session_id: sid, admission_id: q.admissionId }).then((c) => {
+        if (c?.outcome !== "cancelled") return say("이미 실행이 시작되어 취소하지 못했습니다");
+        dispatch({ t: "unqueue", id });
+        setDraft((x) => ({ text: q.text, n: x.n + 1 }));
+      }, (e) => say(`취소하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`));
+    },
     async completeSlash(text: string): Promise<{ items: { text: string; display?: string; meta?: string; kind?: string | null }[]; replaceFrom: number }> {
       const rpc = rpcRef.current, sid = stateRef.current.sessionId;
       if (!rpc || !sid) return { items: [], replaceFrom: 1 };

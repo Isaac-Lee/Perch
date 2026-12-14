@@ -275,3 +275,7 @@ body.pane-dragging, body.pane-dragging * { cursor: grabbing !important; user-sel
 button.row-prompt { text-align: left; flex: 0 1 auto; }
 button.row-line { width: 100%; text-align: left; }
 @media (prefers-reduced-motion: reduce) { .dot.blink { animation: none; } }
+
+/* right-click menu for links (terminal and chat) */
+.link-menu-scrim { position: fixed; inset: 0; z-index: 99; }
+.menu.link-menu { position: fixed; right: auto; width: 140px; z-index: 100; }

@@ -1,12 +1,15 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { termTheme, onThemeChange } from "../lib/theme";
 import { TermCtx, fontStack, loadWebgl } from "../lib/termSettings";
 import { attachScrollReveal } from "../lib/useScrollReveal";
 import { openUrl, paneAttach, paneResize, paneWrite } from "../lib/backend";
+import { cleanUrl, urlAt } from "../lib/url";
+import LinkMenu, { type LinkMenuState } from "./LinkMenu";
 import type { AgentKind } from "../lib/types";
 
 // A terminal cannot carry image bytes, so an image-only paste sends the key that makes the agent read the OS clipboard itself
@@ -20,6 +23,7 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
   cfgRef.current = cfg;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const [menu, setMenu] = useState<LinkMenuState>(null);
   const api = useRef<{ term: Terminal; fit: () => void } | null>(null);
 
   useEffect(() => {
@@ -41,6 +45,24 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         term.loadAddon(fitAddon);
         term.loadAddon(new Unicode11Addon());
         term.unicode.activeVersion = "11";
+        // plain-text http(s) URLs: click opens, right-click offers Open / Copy
+        term.loadAddon(new WebLinksAddon((_e, uri) => { const u = cleanUrl(uri); if (u) openUrl(u).catch(console.error); }));
+        // hover state does not survive the right mousedown, so resolve the URL under the pointer from the buffer
+        // ponytail: one cell = one character, so wide (CJK) characters earlier on the line shift the match
+        const onCtx = (e: MouseEvent) => {
+          const sc = el.querySelector(".xterm-screen")?.getBoundingClientRect();
+          if (!sc) return;
+          const buf = term.buffer.active;
+          const row = Math.floor((e.clientY - sc.top) / (sc.height / term.rows)) + buf.viewportY;
+          const col = Math.floor((e.clientX - sc.left) / (sc.width / term.cols));
+          let start = row;
+          while (start > 0 && buf.getLine(start)?.isWrapped) start--;
+          let text = "";
+          for (let r = start, l = buf.getLine(r); l && (r === start || l.isWrapped); l = buf.getLine(++r)) text += l.translateToString(false);
+          const url = urlAt(text, (row - start) * term.cols + col);
+          if (url) { e.preventDefault(); e.stopPropagation(); setMenu({ url, x: e.clientX, y: e.clientY }); }
+        };
+        el.addEventListener("contextmenu", onCtx, true);
         term.open(el);
         loadWebgl(term);
         const fit = () => { if (el.clientWidth > 0 && el.clientHeight > 0) fitAddon.fit(); };
@@ -83,7 +105,7 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         ro.observe(el);
         api.current = { term, fit };
         if (focusedRef.current) term.focus();
-        cleanup = () => { clearTimeout(rt); offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
+        cleanup = () => { clearTimeout(rt); el.removeEventListener("contextmenu", onCtx, true); offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
       });
     return () => { dead = true; cleanup(); };
   }, [paneId, agent]);
@@ -99,5 +121,5 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
     document.fonts.load(`${cfg.fontSize}px "${cfg.fontFamily}"`).then(() => { if (api.current === a) { a.fit(); a.term.refresh(0, a.term.rows - 1); } }, () => {});
   }, [cfg]);
 
-  return <div className="term" ref={ref} />;
+  return <><div className="term" ref={ref} />{menu && <LinkMenu menu={menu} onClose={() => setMenu(null)} />}</>;
 }

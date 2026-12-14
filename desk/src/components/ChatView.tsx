@@ -16,7 +16,7 @@ import { setPaneGraph } from "../lib/paneGraph";
 export default function ChatView({ paneId, cwd, sessionId, focused, session }: { paneId: string; cwd: string; sessionId: string | null; focused: boolean; session?: Session }) {
   // Session id at first render only (equal to the pane id means none yet); a later paneSetSession must not reconnect.
   const [resumeId] = useState(() => (sessionId && sessionId !== paneId ? sessionId : null));
-  const { state, retrying, draft, send, stop, reconnect, attachImage, listModels, setModel, setEffort, completeSlash, sendNow, answerApproval, answerClarify, rewindTo, overwrite, fork, forkEnd } = useChatSession(paneId, cwd, resumeId);
+  const { state, retrying, draft, send, stop, reconnect, attachImage, listModels, setModel, setEffort, completeSlash, sendNow, cancelQueued, answerApproval, answerClarify, rewindTo, overwrite, fork, forkEnd } = useChatSession(paneId, cwd, resumeId);
   const [extra, setExtra] = useState<string[]>([]); // drafts a rewind replaced, newest first, recallable with up-arrow
   const history = useMemo(() => [...extra, ...promptHistory(state.items)], [extra, state.items]);
   // Per-bubble actions for user items. The hook's actions read live state through its own ref, so a closure from an earlier render is safe.
@@ -88,7 +88,7 @@ export default function ChatView({ paneId, cwd, sessionId, focused, session }: {
         </div>
       </div>
       {state.todos.some((t) => t.status !== "done") && <ChatTodos todos={state.todos} />}
-      {state.queued.length > 0 && <ChatQueue queued={state.queued} onSendNow={sendNow} />}
+      {state.queued.length > 0 && <ChatQueue queued={state.queued} onSendNow={sendNow} onCancel={cancelQueued} />}
       <ChatComposer model={state.model ?? undefined} effort={state.effort ?? undefined} draft={draft} onDraftReplaced={(old) => setExtra((e) => [old, ...e])} history={history} running={state.running} disabled={state.conn !== "ready"} focused={focused} onSend={(t, a) => { stick.current = true; send(t, a); }} onStop={stop} onAttach={attachImage} onListModels={listModels} onSetModel={setModel} onSetEffort={setEffort} onCompleteSlash={completeSlash} />
     </div>
   );
