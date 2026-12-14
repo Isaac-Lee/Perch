@@ -204,7 +204,7 @@ pub async fn pane_create(
     resume: Option<String>,
     view: Option<String>,
 ) -> Result<String, String> {
-    if !["hermes", "opencode", "shell"].contains(&agent.as_str()) {
+    if !["hermes", "opencode", "omp", "shell"].contains(&agent.as_str()) {
         return Err(format!("알 수 없는 에이전트: {agent}"));
     }
     let view = match view.as_deref() {

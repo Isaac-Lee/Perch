@@ -6,5 +6,6 @@ import type { AgentKind, PaneView } from "./types";
  *  anything but "chat" counts as the terminal view. */
 export function paneIcon(agent: AgentKind, view?: PaneView): { Icon: LucideIcon; title: string } {
   if (agent === "hermes") return view === "chat" ? { Icon: MessageSquare, title: "채팅 보기" } : { Icon: SquareTerminal, title: "터미널(TUI) 보기" };
+  if (agent === "omp") return { Icon: Bot, title: "Oh My Pi" };
   return agent === "opencode" ? { Icon: Bot, title: "OpenCode" } : { Icon: Terminal, title: "셸" };
 }

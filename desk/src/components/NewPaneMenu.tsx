@@ -11,8 +11,8 @@ import { formatShortcut } from "../lib/shortcuts";
 
 type Entry = { agent: AgentKind; view: PaneView; name: string; Icon: LucideIcon };
 const entry = (agent: AgentKind, view: PaneView, name: string): Entry => ({ agent, view, name, Icon: paneIcon(agent, view).Icon });
-const ENTRIES: Entry[] = [entry("hermes", "chat", "Hermes"), entry("hermes", "tui", "Hermes (TUI)"), entry("opencode", "chat", "OpenCode"), entry("shell", "chat", "Shell")];
-// view only matters for hermes; opencode/shell entries match on agent alone
+const ENTRIES: Entry[] = [entry("hermes", "chat", "Hermes"), entry("hermes", "tui", "Hermes (TUI)"), entry("opencode", "chat", "OpenCode"), entry("omp", "chat", "Oh My Pi"), entry("shell", "chat", "Shell")];
+// view only matters for hermes; opencode/omp/shell entries match on agent alone
 const isCur = (e: Entry, d: NewPaneDefaults) => e.agent === d.agent && (e.agent !== "hermes" || e.view === d.view);
 
 export default function NewPaneMenu({ defaults, folders, onAdd, onDefaults, onChooseFolder, onRemoveFolder, variant = "bar" }: {

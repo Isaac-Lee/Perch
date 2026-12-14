@@ -1,6 +1,7 @@
 mod desk;
 mod gateway;
 mod hermes;
+mod omp;
 mod pty;
 mod sessions;
 

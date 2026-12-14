@@ -76,4 +76,5 @@
 - Hermes만 연결돼 있다.
 - Hermes 칸은 기본으로 채팅 보기(`ChatView`)로 열리고, Perch가 Hermes gateway에 직접 붙는다 (`gateway.rs`, `desk/src/lib/chatSession.ts`). 터미널 화면은 "Hermes (TUI)"로 연다. 상태 파일은 두 방식 모두 Hermes의 shell hook이 같은 방식으로 쓰므로 패널은 그대로다. 다른 에이전트는 이 채팅 보기를 쓰지 않는다.
 - OpenCode는 보류다 (사용자 결정, 2026-11-18).
+- Oh My Pi(`omp`)는 New session 메뉴에서 열 수 있고, 상태는 없다(hook을 등록하지 않는다). 토큰은 `omp.rs`가 세션 로그 `<agent dir>/sessions/<인코딩된 cwd>/<시각>_<id>.jsonl`을 읽기 전용으로 합산해 `usage_history`에 붙인다. `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`은 따르고, XDG 경로와 프로필(`OMP_PROFILE`)은 따르지 않는다. 열린 칸과 로그 파일을 잇는 일은 하지 않아 사이드바에는 토큰이 나오지 않는다.
 - 칸에서 `opencode`를 실행하는 것은 지금도 된다. 패널에는 상태 없는 세션으로 나온다.
