@@ -9,8 +9,7 @@ export default function LinkMenu({ menu, onClose }: { menu: NonNullable<LinkMenu
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", key);
-    window.addEventListener("blur", onClose);
-    return () => { window.removeEventListener("keydown", key); window.removeEventListener("blur", onClose); };
+    return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   const act = (f: () => void) => () => { f(); onClose(); };
   return createPortal(
