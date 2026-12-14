@@ -46,6 +46,10 @@ fn parse(r: impl BufRead, seen: &mut HashSet<String>) -> Option<(String, String,
     let (mut id, mut cwd, mut title, mut u) = (None, String::new(), None, Usage::default());
     let mut slot: Option<String> = None;
     for line in r.lines().map_while(Result::ok) {
+        // omp writes compact JSON.stringify lines; big tool-output lines have none of these, skip them before parsing
+        if !(line.contains("\"usage\"") || line.contains("\"type\":\"session\"") || line.contains("\"type\":\"title\"")) {
+            continue;
+        }
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let st = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
         match v.get("type").and_then(Value::as_str) {
