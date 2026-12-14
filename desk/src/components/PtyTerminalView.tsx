@@ -8,7 +8,7 @@ import { termTheme, onThemeChange } from "../lib/theme";
 import { TermCtx, fontStack, loadWebgl } from "../lib/termSettings";
 import { attachScrollReveal } from "../lib/useScrollReveal";
 import { openUrl, paneAttach, paneResize, paneWrite } from "../lib/backend";
-import { cleanUrl } from "../lib/url";
+import { cleanUrl, urlAt } from "../lib/url";
 import LinkMenu, { type LinkMenuState } from "./LinkMenu";
 import type { AgentKind } from "../lib/types";
 
@@ -46,12 +46,22 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         term.loadAddon(new Unicode11Addon());
         term.unicode.activeVersion = "11";
         // plain-text http(s) URLs: click opens, right-click offers Open / Copy
-        let hovered = "";
-        term.loadAddon(new WebLinksAddon((_e, uri) => { const u = cleanUrl(uri); if (u) openUrl(u).catch(console.error); }, {
-          hover: (_e, text) => { hovered = cleanUrl(text); },
-          leave: () => { hovered = ""; },
-        }));
-        const onCtx = (e: MouseEvent) => { if (hovered) { e.preventDefault(); e.stopPropagation(); setMenu({ url: hovered, x: e.clientX, y: e.clientY }); } };
+        term.loadAddon(new WebLinksAddon((_e, uri) => { const u = cleanUrl(uri); if (u) openUrl(u).catch(console.error); }));
+        // hover state does not survive the right mousedown, so resolve the URL under the pointer from the buffer
+        // ponytail: one cell = one character, so wide (CJK) characters earlier on the line shift the match
+        const onCtx = (e: MouseEvent) => {
+          const sc = el.querySelector(".xterm-screen")?.getBoundingClientRect();
+          if (!sc) return;
+          const buf = term.buffer.active;
+          const row = Math.floor((e.clientY - sc.top) / (sc.height / term.rows)) + buf.viewportY;
+          const col = Math.floor((e.clientX - sc.left) / (sc.width / term.cols));
+          let start = row;
+          while (start > 0 && buf.getLine(start)?.isWrapped) start--;
+          let text = "";
+          for (let r = start, l = buf.getLine(r); l && (r === start || l.isWrapped); l = buf.getLine(++r)) text += l.translateToString(false);
+          const url = urlAt(text, (row - start) * term.cols + col);
+          if (url) { e.preventDefault(); e.stopPropagation(); setMenu({ url, x: e.clientX, y: e.clientY }); }
+        };
         el.addEventListener("contextmenu", onCtx, true);
         term.open(el);
         loadWebgl(term);

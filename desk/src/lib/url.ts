@@ -9,3 +9,12 @@ export function cleanUrl(raw: string): string {
   }
   return /^https?:\/\/[^\s/?#]/i.test(u) ? u : "";
 }
+
+/** The http(s) URL in `text` covering character index `i` (after trimming), or "". */
+export function urlAt(text: string, i: number): string {
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
+    const u = cleanUrl(m[0]);
+    if (u && m.index <= i && i < m.index + u.length) return u;
+  }
+  return "";
+}

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { cleanUrl } from "./url";
+import { cleanUrl, urlAt } from "./url";
+
+describe("urlAt", () => {
+  const t = "see https://a.b/c). and http://x.y ok";
+  it("finds the url under an index", () => {
+    expect(urlAt(t, 4)).toBe("https://a.b/c");
+    expect(urlAt(t, 17)).toBe("");
+    expect(urlAt(t, t.indexOf("http://") + 3)).toBe("http://x.y");
+    expect(urlAt(t, 0)).toBe("");
+  });
+});
 
 describe("cleanUrl", () => {
   it("trims trailing punctuation", () => {
