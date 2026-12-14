@@ -1,7 +1,7 @@
 name: Build installers
 
 # Pull requests and manual runs build both installers and keep them as run artifacts.
-# A tag like v0.1.0 also attaches them to a draft release for review before publishing.
+# A tag like v0.1.0 also publishes them as the latest release, once both installers are built.
 # Docs-only PRs (Markdown, docs/, LICENSE) skip the build.
 on:
   pull_request:
@@ -68,7 +68,7 @@ jobs:
           path: ${{ matrix.artifact }}
           if-no-files-found: error
 
-  # One draft release per tag, after both installers are built.
+  # One published release per tag, after both installers are built and the versions check out.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -93,8 +93,8 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           path: dist
-      - name: Create draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/*/*
+          gh release create "$GITHUB_REF_NAME" --latest --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/*/*
