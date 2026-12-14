@@ -1,19 +1,42 @@
 import { useCallback, useMemo, useRef } from "react";
 import type { Pane as PaneT, Session } from "../lib/types";
-import { placements, type DropTarget, type Layout } from "../lib/grid";
+import { boxes, colFracs, dragEdge, rowFracs, type DropTarget, type Layout, type Sizes } from "../lib/grid";
 import { usePaneDrag } from "../lib/usePaneDrag";
 import { useBackgroundTasks } from "../lib/liveBackground";
 import { isBackgroundId } from "../lib/groups";
 import Pane from "./Pane";
 
 // Every Pane stays a flat sibling in the same order (the `panes` order) so layout changes never remount a terminal;
-// position is only a gridColumn / gridRow style.
-export default function PaneGrid({ panes, layout, onMove, sessions, focusedPaneId, stopped, onFocus, onClose, onStop, onFocusSession }: {
-  panes: PaneT[]; layout: Layout; onMove: (id: string, target: DropTarget) => void; sessions: Session[]; focusedPaneId: string | null; onFocus: (id: string) => void; onClose: (id: string) => void;
+// position is only an absolute left/top/right/bottom style, so each column can have its own row heights.
+const MIN_W = 240, MIN_H = 120; // px a cell may be dragged down to
+const edge = (f: number, lo: boolean) => (f <= 0 || f >= 1 ? 0 : `calc(${lo ? f * 100 : (1 - f) * 100}% + 0.5px)`); // 1px gap between neighbours
+export default function PaneGrid({ panes, layout, sizes, onSizes, onMove, sessions, focusedPaneId, stopped, onFocus, onClose, onStop, onFocusSession }: {
+  panes: PaneT[]; layout: Layout; sizes: Sizes; onSizes: (s: Sizes) => void; onMove: (id: string, target: DropTarget) => void; sessions: Session[]; focusedPaneId: string | null; onFocus: (id: string) => void; onClose: (id: string) => void;
   stopped: Record<string, number>; onStop: (sessionId: string) => void; onFocusSession: (sessionId: string) => void;
 }) {
   const tasks = useBackgroundTasks();
-  const { cols, rows, cells } = placements(layout);
+  const { cells, colEdges, rowEdges } = boxes(layout, sizes);
+  const gridRef = useRef<HTMLDivElement>(null);
+  // Drag the border after cell `i` of the columns (col = null) or of column `col`'s cells; double-click = equal split.
+  const resize = (e: React.PointerEvent, col: number | null, i: number) => {
+    e.preventDefault();
+    const r = gridRef.current!.getBoundingClientRect(), horiz = col === null;
+    const f0 = horiz ? colFracs(layout, sizes) : rowFracs(layout[col], sizes);
+    const apply = (f: number[]) => {
+      const next = { ...sizes };
+      (horiz ? layout : [layout[col]]).forEach((c, k) => c.forEach((id) => { next[id] = { ...next[id], [horiz ? "w" : "h"]: f[k] }; }));
+      onSizes(next);
+    };
+    const move = (m: PointerEvent) => apply(dragEdge(f0, i, horiz ? (m.clientX - r.left) / r.width : (m.clientY - r.top) / r.height, horiz ? MIN_W / r.width : MIN_H / r.height));
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const equal = (col: number | null) => {
+    const next = { ...sizes };
+    (col === null ? layout : [layout[col]]).forEach((c) => c.forEach((id) => { next[id] = { ...next[id], [col === null ? "w" : "h"]: 1 / (col === null ? layout.length : layout[col].length) }; }));
+    onSizes(next);
+  };
   const { drag, onPointerDown } = usePaneDrag(onMove);
   const down = useRef(onPointerDown); down.current = onPointerDown;
   const dragStart = useCallback((e: React.PointerEvent<HTMLElement>, id: string) => down.current(e, id), []);
@@ -24,9 +47,9 @@ export default function PaneGrid({ panes, layout, onMove, sessions, focusedPaneI
   }, [sessions, panes, tasks]);
   if (!panes.length) return <div className="grid-empty"><div className="empty-title">No open sessions</div><div className="empty-body">오른쪽 위 + 버튼으로 새 세션을 엽니다.</div></div>;
   return (
-    <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
+    <div className="grid" ref={gridRef}>
       {panes.map((p) => {
-        const c = cells[p.id] ?? { col: 0, row: 0, rowSpan: 1 };
+        const c = cells[p.id] ?? { x0: 0, x1: 1, y0: 0, y1: 1 };
         return (
           <Pane key={p.id} pane={p}
             session={p.sessionId ? byId.get(p.sessionId) : undefined} onFocusSession={onFocusSession}
@@ -34,9 +57,11 @@ export default function PaneGrid({ panes, layout, onMove, sessions, focusedPaneI
             focused={p.id === focusedPaneId} onFocus={onFocus} onClose={onClose}
             stopCount={stopped[p.sessionId ?? ""] ?? 0} onStop={onStop}
             dragging={drag?.id === p.id} onDragStart={dragStart}
-            col={c.col} row={c.row} rowSpan={c.rowSpan} />
+            left={edge(c.x0, true)} right={edge(c.x1, false)} top={edge(c.y0, true)} bottom={edge(c.y1, false)} />
         );
       })}
+      {colEdges.slice(1, -1).map((x, i) => <div key={`c${i}`} className="grid-resize col" style={{ left: `calc(${x * 100}% - 3px)` }} role="separator" aria-orientation="vertical" aria-label="Resize columns" onPointerDown={(e) => resize(e, null, i)} onDoubleClick={() => equal(null)} />)}
+      {layout.flatMap((_, ci) => rowEdges[ci].slice(1, -1).map((y, i) => <div key={`r${ci}.${i}`} className="grid-resize row" style={{ top: `calc(${y * 100}% - 3px)`, left: `${colEdges[ci] * 100}%`, right: `${(1 - colEdges[ci + 1]) * 100}%` }} role="separator" aria-orientation="horizontal" aria-label="Resize rows" onPointerDown={(e) => resize(e, ci, i)} onDoubleClick={() => equal(ci)} />))}
       {drag?.box && <div className="drop-zone" style={drag.box} />}
     </div>
   );

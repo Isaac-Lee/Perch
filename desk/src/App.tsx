@@ -60,7 +60,7 @@ export default function App() {
     return () => ro.disconnect();
   }, []);
   const paneIds = d.panes.map((p) => p.id);
-  const { layout, move: movePaneTo, order: visualOrder } = usePaneLayout(d.restored ? paneIds : [], stageW);
+  const { layout, sizes, resize: resizePanes, move: movePaneTo, order: visualOrder } = usePaneLayout(d.restored ? paneIds : [], stageW);
   // keyboard pane navigation follows what is on screen: column by column, top to bottom
   const visual = d.panes.length ? visualOrder.filter((id) => paneIds.includes(id)) : [];
   const hotkey = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -112,7 +112,7 @@ export default function App() {
             newSession={<NewPaneMenu variant="side" defaults={newPane} folders={folders} onAdd={open} onDefaults={setNewPane} onChooseFolder={chooseFolder} onRemoveFolder={(f) => setFolders((l) => removeRecent(l, f))} />} />
         )}
         <div className="stage" ref={stageRef} style={{ display: usage ? "none" : "flex" }}>
-        <PaneGrid panes={d.panes} layout={layout} onMove={movePaneTo} sessions={d.sessions} focusedPaneId={d.focusedPaneId}
+        <PaneGrid panes={d.panes} layout={layout} sizes={sizes} onSizes={resizePanes} onMove={movePaneTo} sessions={d.sessions} focusedPaneId={d.focusedPaneId}
           onFocus={d.focusPane} onClose={d.closePane} stopped={d.stopped} onStop={d.stop} onFocusSession={d.focusSession} />
         </div>
         {usage && <UsageView sessions={usageSessions} now={d.now} onPick={(id) => { const h = d.sessions.some((x) => x.sessionId === id) ? null : history.find((x) => x.sessionId === id); if (h) paneCreate("hermes", h.cwd, id, newPane.view).then(d.focusPane, console.error); /* history-only session: resume it */ else d.focusSession(id); setUsage(false); }} onClose={() => setUsage(false)} />}

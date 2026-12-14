@@ -76,13 +76,14 @@ export default function PtyTerminalView({ paneId, focused, agent }: { paneId: st
         };
         el.addEventListener("paste", onPaste, true);
         term.onData((d) => { paneWrite(paneId, d).catch(console.error); });
-        term.onResize(({ cols, rows }) => { paneResize(paneId, cols, rows).catch(console.error); });
+        let rt: ReturnType<typeof setTimeout>; // dragging a border fires this every frame: tell the PTY once it settles
+        term.onResize(({ cols, rows }) => { clearTimeout(rt); rt = setTimeout(() => paneResize(paneId, cols, rows).catch(console.error), 100); });
         const offTheme = onThemeChange(() => { term.options.theme = termTheme(); });
         const ro = new ResizeObserver(fit);
         ro.observe(el);
         api.current = { term, fit };
         if (focusedRef.current) term.focus();
-        cleanup = () => { offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
+        cleanup = () => { clearTimeout(rt); offTheme(); el.removeEventListener("paste", onPaste, true); ro.disconnect(); detach(); term.dispose(); api.current = null; };
       });
     return () => { dead = true; cleanup(); };
   }, [paneId, agent]);
