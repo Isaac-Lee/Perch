@@ -24,7 +24,7 @@ const fill = (cols: number) => (cols > 3 ? " ".repeat(cols - 2) + `[${cols - 2}
 export const terminalPrompt = (agent: Exclude<AgentKind, "hermes">, cols: number) =>
   agent === "shell" ? d("PS D:\\ysl\\todo-api> ") + fill(cols - 18) :`${d("─".repeat(Math.max(cols, 1)))}\r\n❯ ${fill(cols)}`;
 
-export const terminalLines: Record<Exclude<AgentKind, "hermes">, string[]> = { opencode, shell };
+export const terminalLines: Record<Exclude<AgentKind, "hermes">, string[]> = { opencode, omp: opencode.map((l) => l.replace("opencode", "omp")), shell };
 
 // ───────────── Hermes Agent v0.23.2, default "modern" layout, default skin, English locale ─────────────
 // Strings, glyphs and colors come from the Hermes source; see desk/HERMES_UI_NOTES.md for file:line.

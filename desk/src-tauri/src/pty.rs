@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(command_for("shell", true), ("powershell.exe".to_string(), vec!["-NoLogo".to_string()]));
         assert_eq!(command_for("hermes", true), ("cmd.exe".to_string(), vec!["/c".to_string(), "hermes".to_string()]));
         assert_eq!(command_for("opencode", false), ("opencode".to_string(), Vec::<String>::new()));
+        assert_eq!(command_for("omp", true), ("cmd.exe".to_string(), vec!["/c".to_string(), "omp".to_string()]));
         let (p, a) = command_for("shell", false);
         assert!(!p.is_empty() && a.is_empty());
     }

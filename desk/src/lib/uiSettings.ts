@@ -82,7 +82,7 @@ export const savePaneSizes = (s: SavedSizes) => write(sizesKey(), s);
 export interface NewPaneDefaults { agent: AgentKind; cwd: string; view: PaneView }
 export const loadNewPane = (firstFolder: string): NewPaneDefaults => {
   const v = read<Partial<NewPaneDefaults> | null>("perch.newPane", null);
-  const agent = v && (v.agent === "hermes" || v.agent === "opencode" || v.agent === "shell") ? v.agent : "hermes";
+  const agent = v && (v.agent === "hermes" || v.agent === "opencode" || v.agent === "omp" || v.agent === "shell") ? v.agent : "hermes";
   const view: PaneView = v && v.view === "tui" ? "tui" : "chat";
   return { agent, view, cwd: v && typeof v.cwd === "string" && v.cwd.trim() ? v.cwd : firstFolder };
 };
@@ -94,7 +94,7 @@ export const loadOpenPanes = (): OpenPane[] => {
   const v = read<unknown>("perch.openPanes", []);
   if (!Array.isArray(v)) return [];
   return v.flatMap((p): OpenPane[] => {
-    const ok = p && typeof p === "object" && (p.agent === "hermes" || p.agent === "opencode" || p.agent === "shell") && typeof p.cwd === "string" && p.cwd.trim();
+    const ok = p && typeof p === "object" && (p.agent === "hermes" || p.agent === "opencode" || p.agent === "omp" || p.agent === "shell") && typeof p.cwd === "string" && p.cwd.trim();
     return ok ? [{ agent: p.agent, cwd: p.cwd, view: p.view === "chat" ? "chat" : "tui", sessionId: typeof p.sessionId === "string" && p.sessionId ? p.sessionId : null }] : [];
   });
 };

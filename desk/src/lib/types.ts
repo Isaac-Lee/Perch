@@ -1,4 +1,4 @@
-export type AgentKind = "hermes" | "opencode" | "shell";
+export type AgentKind = "hermes" | "opencode" | "omp" | "shell";
 export type SessionStateName = "running" | "thinking" | "tool" | "approval" | "question" | "idle" | "plain" | "closed";
 export interface Subagent { id: string; role: string; goal: string; start: number; tool?: string }
 export interface Todo { text: string; status: "pending" | "in_progress" | "done" }
