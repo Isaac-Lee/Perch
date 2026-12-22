@@ -9,7 +9,7 @@ export interface Session {
   state: SessionStateName; since: number; turnStart: number | null; lastTurn?: number | null; /** seconds of all finished turns (hook-tracked) */ busyTotal?: number; steps: number;
   tool: string; toolDetail: string; prompt: string; title?: string; pending: Pending | null;
   /** the last reply ended with a question (heuristic); `ask` is its one-line preview */
-  asks?: boolean; ask?: string;
+  asks?: boolean; ask?: string; /** first line of the last reply */ reply?: string;
   subagents: Subagent[]; todos: Todo[]; seen: number; paneId: string | null; usage: Usage | null;
   /** `bg_*` background run: the session that started it (backend match by PERCH_PANE) */ parentId?: string | null;
 }

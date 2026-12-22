@@ -312,3 +312,12 @@ fn import_writes_closed_once_then_only_bumps_seen() {
     assert!(!import_closed(&d, "omp", "../x", "", "", "", 1));
     assert!(!touch(&d, "omp", "none", 1) && !d.join("omp-none.json").exists());
 }
+
+#[test]
+fn reply_keeps_first_line_until_next_turn() {
+    let text = "\n```\n## **Done**: fixed it\nmore";
+    let st = step(Value::Null, ev("post_llm_call", json!({"assistant_response": text})), 1);
+    assert_eq!(st["reply"], "Done**: fixed it");
+    let st = step(st, ev("pre_llm_call", json!({"user_message": "next"})), 2);
+    assert_eq!(st["reply"], "");
+}

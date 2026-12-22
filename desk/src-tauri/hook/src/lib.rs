@@ -19,6 +19,13 @@ fn cut(s: &str) -> String {
     s.chars().take(80).collect()
 }
 
+/// First non-empty line of a reply without its leading markdown marks (notification body).
+fn first_line(text: &str) -> String {
+    text.lines().filter(|l| !l.trim_start().starts_with("```"))
+        .map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' ']))
+        .find(|l| !l.is_empty()).map(cut).unwrap_or_default()
+}
+
 fn is_item(l: &str) -> bool {
     let l = l.trim_start();
     let mut c = l.chars();
@@ -117,7 +124,7 @@ fn set_state(st: &mut Value, name: &str, now: u64) {
 
 fn new_state(sid: &str, now: u64) -> Value {
     json!({"agent":"hermes","sessionId":sid,"state":"idle","since":now,"turnStart":null,"lastTurn":null,"busyTotal":0,"steps":0,
-        "tool":"","toolDetail":"","prompt":"","pending":null,"asks":false,"ask":"","subagents":{},"todos":[],"seen":now})
+        "tool":"","toolDetail":"","prompt":"","pending":null,"asks":false,"ask":"","reply":"","subagents":{},"todos":[],"seen":now})
 }
 
 /// Pure transition for one session file. `state` is Null when no file exists. None = delete the file.
@@ -144,6 +151,7 @@ pub fn apply(state: Value, event: &Value, now: u64) -> Option<Value> {
             st["pending"] = Value::Null;
             st["asks"] = json!(false);
             st["ask"] = json!("");
+            st["reply"] = json!("");
             set_state(&mut st, "thinking", now);
         }
         // Late tool events (e.g. the post-turn memory/skill review fork shares the session id and fires tool hooks after
@@ -156,7 +164,9 @@ pub fn apply(state: Value, event: &Value, now: u64) -> Option<Value> {
             set_state(&mut st, "tool", now);
         }
         "post_llm_call" => {
-            let q = last_question(ex["assistant_response"].as_str().unwrap_or(""));
+            let text = ex["assistant_response"].as_str().unwrap_or("");
+            st["reply"] = json!(first_line(text));
+            let q = last_question(text);
             st["asks"] = json!(q.is_some());
             st["ask"] = json!(q.unwrap_or_default());
         }

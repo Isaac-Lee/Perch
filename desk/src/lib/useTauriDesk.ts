@@ -3,6 +3,7 @@ import { WINDOW, deskSnapshot, emitChatFork, emitChatStop, onFocusPane, onPanes,
 import type { AgentKind, Pane, PaneView, Session } from "./types";
 import { FOCUS_PANE_EVENT } from "./forkPrefill";
 import { folderName } from "../mock/sessions";
+import { useNotify } from "./useNotify";
 import { loadOpenPanes, loadRestorePanes, saveOpenPanes } from "./uiSettings";
 
 /** Agents whose saved conversation a new pane can continue. */
@@ -109,6 +110,7 @@ export function useTauriDesk(hermesView: PaneView = "chat") {
     // 에이전트별 resume은 백엔드 `pane_create`의 resume 처리에 추가한다. 그 전까지 다른 에이전트는 새 칸만 연다.
     else paneCreate(s.agent, s.cwd, canResume(s.agent) ? sessionId : undefined, s.agent === "hermes" ? hermesViewRef.current : undefined).then(setFocused, console.error);
   }, [focusPaneInfo]);
+  useNotify(sInfos, infos, focusedPaneId, focusSession);
   const stop = useCallback((sessionId: string) => {
     const paneId = sInfosRef.current.find((x) => x.sessionId === sessionId)?.paneId ?? infosRef.current.find((i) => i.sessionId === sessionId)?.id ?? sessionId;
     if (infosRef.current.find((i) => i.id === paneId)?.view === "chat") emitChatStop(paneId).catch(console.error); // the chat pane resyncs with the gateway and clears the hook file itself

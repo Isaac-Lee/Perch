@@ -476,11 +476,15 @@ pub async fn window_new(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn window_focus(app: AppHandle, label: String) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
+        raise(&w);
     }
     Ok(())
+}
+
+pub fn raise(w: &WebviewWindow) {
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
 }
 
 #[tauri::command]

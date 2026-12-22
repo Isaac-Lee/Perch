@@ -29,7 +29,7 @@ export type PaneInfo = { id: string; agent: AgentKind; cwd: string; repoRoot: st
 export type SessionInfo = {
   agent: AgentKind; sessionId: string; state: string; since: number; turnStart: number | null; lastTurn: number | null; busyTotal?: number; steps: number;
   tool: string; toolDetail: string; prompt: string; pending: { kind: string; id: string; text: string } | null;
-  asks?: boolean; ask?: string;
+  asks?: boolean; ask?: string; reply?: string;
   subagents: { id: string; role: string; goal: string; start: number; tool?: string }[];
   todos: { text: string; status: string }[]; seen: number;
   paneId: string | null; parentId?: string | null; title: string | null; cwd: string; repoRoot: string | null; branch: string | null;
@@ -83,6 +83,9 @@ export const paneClose = (id: string) => invoke<void>("pane_close", { id });
 export const deskSnapshot = () => invoke<PaneInfo[]>("desk_snapshot");
 export const windowNew = () => invoke<void>("window_new");
 export const windowFocus = (label: string) => invoke<void>("window_focus", { label });
+export const notifySession = (sessionId: string, key: string, title: string, body: string, urgent: boolean) => invoke<void>("notify_session", { sessionId, key, title, body, urgent });
+/** A clicked notification. Only this window: a plain listen() would also receive events emitted to other windows. */
+export const onNotice = (cb: (sessionId: string) => void): Promise<() => void> => getCurrentWindow().listen<string>("desk://notice", (e) => cb(e.payload));
 export const paneFocus = (id: string) => invoke<void>("pane_focus", { id });
 export const onFocusPane = (cb: (id: string) => void): Promise<() => void> => listen<string>("desk://focus", (e) => cb(e.payload));
 export const onChatApprove = (cb: (p: { paneId: string; allow: boolean }) => void): Promise<() => void> => listen<{ paneId: string; allow: boolean }>("desk://chat-approve", (e) => cb(e.payload));
