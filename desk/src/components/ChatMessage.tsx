@@ -8,6 +8,7 @@ import { highlight } from "../lib/highlight";
 import { useAttachments } from "../lib/useAttachments";
 import { Markdown, artLines, isArt, tidyArt } from "../lib/markdown";
 import SubagentBlock from "./SubagentBlock";
+import MdBackdrop, { mdKey, renumberAfterDelete } from "./MdBackdrop";
 import { clip, kvRows, resultCount, resultView, thoughtTitle, toolTitle } from "../lib/toolView";
 
 export type ChatActions = {
@@ -44,11 +45,17 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
   const a = actions?.state;
   const off = !a?.enabled, why = a?.reason, noFork = !a?.fork, forkWhy = a?.forkReason;
   const editRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const att = useAttachments(actions?.onAttach ?? (() => Promise.reject(new Error("연결되지 않았습니다"))), editRef, (mode === "edit" || mode === "ask-overwrite") && !off);
   const fileRef = useRef<HTMLInputElement>(null);
   const atts = att.atts.map(({ path, mime, kept }) => ({ path, mime, ...(kept ? { kept } : {}) }));
   const busy = (!draft.trim() && !att.atts.length && !att.files.length) || att.uploading > 0 || off;
   const done = () => { setMode(""); att.reset(); };
+  const editing = mode === "edit" || mode === "ask-overwrite";
+  useEffect(() => { // caret to the end once, when the editor opens
+    const el = textRef.current;
+    if (editing && el) { el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; }
+  }, [editing]);
   const confirm = (go: () => void) => (
     <div className="chat-act-confirm" role="alert">
       <span>{a?.busy ? "진행 중인 작업을 멈추고, 이 메시지와 그 뒤 대화(대기 중인 메시지 포함)를 지웁니다. 되돌릴 수 없습니다" : "이 메시지와 그 뒤 대화가 지워집니다. 되돌릴 수 없습니다"}</span>
@@ -61,7 +68,10 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
       <div className="chat-bubble-wrap">
         {mode === "edit" || mode === "ask-overwrite" ? (
           <div className={"chat-edit" + (att.dropping ? " dropping" : "")} ref={editRef}>
-            <textarea className="chat-edit-text" value={draft} autoFocus rows={Math.min(8, draft.split("\n").length + 1)} onChange={(e) => setDraft(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === "Escape") done(); }} />
+            <div className="chat-edit-box">
+              <textarea ref={textRef} className="chat-edit-text" value={draft} autoFocus rows={Math.min(8, draft.split("\n").length + 1)} onChange={(e) => { setDraft(e.target.value); renumberAfterDelete(e, draft); }} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === "Escape") done(); else mdKey(e, false); }} />
+              <MdBackdrop text={draft} target={textRef} />
+            </div>
             {(att.atts.length > 0 || att.files.length > 0 || att.uploading > 0 || att.err) && <div className="chat-thumbs">
               {att.atts.map((a) => (
                 <div className="chat-thumb" key={a.key}>
