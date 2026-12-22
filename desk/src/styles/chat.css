@@ -110,6 +110,7 @@
 .chat-prompt { padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 6px; display: flex; flex-direction: column; gap: 8px; }
 .chat-prompt-title { font-weight: 600; font-size: 13px; }
 .chat-prompt-text { overflow-wrap: anywhere; line-height: 1.55; white-space: pre-wrap; }
+.chat-prompt-text:focus { outline: none; }
 .chat-prompt .chat-tool-result { margin: 0; }
 .chat-prompt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .chat-prompt-options { display: flex; flex-direction: column; gap: 4px; }
