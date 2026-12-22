@@ -30,7 +30,8 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   onCompleteSlash?: (text: string) => Promise<SlashResult>;
 }) {
   const [text, setText] = useState("");
-  const { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, onPaste, onPick } = useAttachments(onAttach);
+  const compRef = useRef<HTMLDivElement>(null);
+  const { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, onPaste, onPick, dropping } = useAttachments(onAttach, compRef, !disabled);
   const ref = useRef<HTMLTextAreaElement>(null);
   // one menu at a time: the model menu (loading / ready / error) or the effort menu
   const [menu, setMenu] = useState<"closed" | "loading" | "ready" | "error" | "effort">("closed");
@@ -44,7 +45,6 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   completeRef.current = onCompleteSlash; // callers pass a new function every render; the debounce must not restart on it
   const slashRef = useRef<HTMLDivElement>(null);
   const effortRef = useRef<HTMLButtonElement>(null);
-  const compRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState(12); // right offset of the open menu: its button's right edge
   const [composing, setComposing] = useState(false);
   const [providers, setProviders] = useState<Providers>([]);
@@ -147,7 +147,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
 
   const stopMode = running && empty;
   return (
-    <div className="chat-composer" ref={compRef}>
+    <div className={"chat-composer" + (dropping ? " dropping" : "")} ref={compRef}>
       {(uploading > 0 || err) && <div className="chat-composer-err">{uploading > 0 ? "이미지 올리는 중…" : err}</div>}
       {menu === "effort" && (
         <div className="menu chat-model-menu chat-effort-menu" role="menu" style={{ right: anchor }} ref={(el) => { menuRef.current = el; if (el) attachScrollReveal(el); }}>

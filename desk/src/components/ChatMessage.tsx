@@ -43,7 +43,8 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
   const [draft, setDraft] = useState(item.text);
   const a = actions?.state;
   const off = !a?.enabled, why = a?.reason, noFork = !a?.fork, forkWhy = a?.forkReason;
-  const att = useAttachments(actions?.onAttach ?? (() => Promise.reject(new Error("연결되지 않았습니다"))));
+  const editRef = useRef<HTMLDivElement>(null);
+  const att = useAttachments(actions?.onAttach ?? (() => Promise.reject(new Error("연결되지 않았습니다"))), editRef, (mode === "edit" || mode === "ask-overwrite") && !off);
   const fileRef = useRef<HTMLInputElement>(null);
   const atts = att.atts.map(({ path, mime, kept }) => ({ path, mime, ...(kept ? { kept } : {}) }));
   const busy = (!draft.trim() && !att.atts.length && !att.files.length) || att.uploading > 0 || off;
@@ -59,7 +60,7 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
     <div className="chat-user">
       <div className="chat-bubble-wrap">
         {mode === "edit" || mode === "ask-overwrite" ? (
-          <div className="chat-edit">
+          <div className={"chat-edit" + (att.dropping ? " dropping" : "")} ref={editRef}>
             <textarea className="chat-edit-text" value={draft} autoFocus rows={Math.min(8, draft.split("\n").length + 1)} onChange={(e) => setDraft(e.target.value)} onPaste={att.onPaste} onKeyDown={(e) => { if (e.key === "Escape") done(); }} />
             {(att.atts.length > 0 || att.files.length > 0 || att.uploading > 0 || att.err) && <div className="chat-thumbs">
               {att.atts.map((a) => (

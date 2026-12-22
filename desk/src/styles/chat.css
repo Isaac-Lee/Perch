@@ -43,6 +43,7 @@
 /* 44px rounded rectangle: 1px border + 6px padding + 30px button; 10px side inset. Squircle corners where corner-shape exists. */
 .chat-box { display: flex; flex-direction: column; box-sizing: border-box; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 1px 2px var(--shadow-sm); cursor: text; }
 .chat-box:focus-within { border-color: var(--accent); }
+.chat-composer.dropping .chat-box, .chat-edit.dropping .chat-edit-text { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
 .chat-row { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 6px; }
 .chat-thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 8px 8px; }
 .chat-icon-btn { flex: none; width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 0; cursor: pointer; }

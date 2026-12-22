@@ -302,10 +302,14 @@ pub async fn hermes_disconnect() -> Result<Status, String> {
     Ok(status())
 }
 
+fn has_image_ext(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str())
+}
+
 /// Canonical path of an image file under `home`, or an error: only image extensions, only inside the Hermes home.
 pub fn image_under(path: &Path, home: &Path) -> Result<PathBuf, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
-    if !["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()) {
+    if !has_image_ext(path) {
         return Err("이미지 파일이 아닙니다".into());
     }
     let p = path.canonicalize().map_err(|e| e.to_string())?;
@@ -331,6 +335,35 @@ pub fn read_image_in(path: &Path, home: &Path) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn read_image(path: String) -> Result<tauri::ipc::Response, String> {
     read_image_in(Path::new(&path), &home()).map(tauri::ipc::Response::new)
+}
+
+/// Bytes of an image file the user dropped from anywhere: absolute path, image extension and content, at most 20 MB.
+pub fn read_dropped_image_in(path: &Path) -> Result<Vec<u8>, String> {
+    if !path.is_absolute() {
+        return Err("허용되지 않는 경로입니다".into());
+    }
+    if !has_image_ext(path) {
+        return Err("이미지 파일이 아닙니다".into());
+    }
+    let m = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !m.is_file() {
+        return Err("허용되지 않는 경로입니다".into());
+    }
+    if m.len() > MAX_IMAGE_BYTES {
+        return Err("이미지가 너무 큽니다 (20MB 제한)".into());
+    }
+    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    let magic = b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(b"\xff\xd8\xff") || b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a")
+        || (b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP".as_slice()));
+    if !magic {
+        return Err("이미지 파일이 아닙니다".into());
+    }
+    Ok(b)
+}
+
+#[tauri::command]
+pub async fn read_dropped_image(path: String) -> Result<tauri::ipc::Response, String> {
+    read_dropped_image_in(Path::new(&path)).map(tauri::ipc::Response::new)
 }
 
 #[cfg(test)]
@@ -528,6 +561,27 @@ mod tests {
         assert!(image_under(&out.path().join("b.png"), home.path()).is_err());
         assert!(image_under(&home.path().join("missing.png"), home.path()).is_err());
         assert!(image_under(&home.path().join("../x.png"), home.path()).is_err());
+    }
+
+    #[test]
+    fn read_dropped_image_checks_path_and_content() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |name: &str, body: &[u8]| {
+            let p = d.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            p
+        };
+        for (name, body) in [("a.PNG", &b"\x89PNG\r\n\x1a\n"[..]), ("a.jpg", b"\xff\xd8\xff\xe0"), ("a.gif", b"GIF89a"), ("a.webp", b"RIFF\0\0\0\0WEBP")] {
+            assert_eq!(read_dropped_image_in(&file(name, body)).unwrap(), body);
+        }
+        assert!(read_dropped_image_in(&file("fake.png", b"secret")).is_err());
+        assert!(read_dropped_image_in(&file("a.txt", b"GIF89a")).is_err());
+        assert!(read_dropped_image_in(Path::new("a.png")).is_err());
+        std::fs::create_dir(d.path().join("dir.png")).unwrap();
+        assert!(read_dropped_image_in(&d.path().join("dir.png")).is_err());
+        let big = file("big.png", b"\x89PNG\r\n\x1a\n");
+        std::fs::File::options().write(true).open(&big).unwrap().set_len(MAX_IMAGE_BYTES + 1).unwrap();
+        assert!(read_dropped_image_in(&big).is_err());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64, withFiles, mergePaths } from "./composer";
+import { applyCompletion, BLOCKED_SLASH, enterAction, historyStep, promptHistory, imageExt, imageMime, isSlashCommand, modelLabel, parseModelArg, parseSlash, toBase64, withFiles, mergePaths, splitDropped, dropPoint } from "./composer";
 
 describe("composer", () => {
   it("withFiles puts paths after the text, one per line", () => {
@@ -20,6 +20,16 @@ describe("composer", () => {
     expect(imageMime("C:\\x\\a.JPG")).toBe("image/jpeg");
     expect(imageMime("/t/a.webp")).toBe("image/webp");
     expect(imageMime("/t/a")).toBe("image/png");
+  });
+
+  it("splitDropped separates images by extension", () => {
+    expect(splitDropped(["C:\\a.PNG", "/b.jpeg", "/c.jpg", "/d.gif", "/e.webp", "/f.svg", "/dir", "/png", "/g.png.txt"]))
+      .toEqual({ images: ["C:\\a.PNG", "/b.jpeg", "/c.jpg", "/d.gif", "/e.webp"], others: ["/f.svg", "/dir", "/png", "/g.png.txt"] });
+  });
+
+  it("dropPoint scales physical pixels everywhere but macOS", () => {
+    expect(dropPoint({ x: 300, y: 150 }, false, 1.5)).toEqual({ x: 200, y: 100 });
+    expect(dropPoint({ x: 300, y: 150 }, true, 2)).toEqual({ x: 300, y: 150 });
   });
 
   it("imageExt allow-list and toBase64", () => {
