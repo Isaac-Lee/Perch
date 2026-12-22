@@ -21,6 +21,18 @@ describe("createRpc", () => {
     await expect(p).rejects.toMatchObject({ message: "stale_revision", code: 4009, data: { revision: 3, execution_generation: 2 } });
   });
 
+  it("delivers a clarify server request as an event and answers it with a response frame", async () => {
+    const sent: string[] = [];
+    const rpc = createRpc((l) => { sent.push(l); });
+    const evs: GatewayEvent[] = [];
+    rpc.onEvent((e) => evs.push(e));
+    rpc.handleLine('{"jsonrpc":"2.0","id":"srq-0","method":"other","params":{}}');
+    rpc.handleLine('{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"s","questions":[]}}');
+    expect(evs).toEqual([{ type: "clarify.request", session_id: "s", payload: { session_id: "s", questions: [], request_id: "srq-1" } }]);
+    await rpc.reply("srq-1", { answers: { q: null }, outcome: "submitted" });
+    expect(sent.map((l) => JSON.parse(l))).toEqual([{ jsonrpc: "2.0", id: "srq-1", result: { answers: { q: null }, outcome: "submitted" } }]);
+  });
+
   it("delivers events, ignores garbage, fails pending on close", async () => {
     const rpc = createRpc(() => {});
     const evs: GatewayEvent[] = [];
