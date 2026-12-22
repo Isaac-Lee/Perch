@@ -1,7 +1,8 @@
 name: Build installers
 
-# Pull requests and manual runs build both installers and keep them as run artifacts.
-# A tag like v0.1.0 also publishes them as the latest release, once both installers are built.
+# Pull requests build the Windows installer; manual runs also build the macOS one. Both are kept as run artifacts.
+# A tag like v0.1.0 publishes the Windows installer as the latest release.
+# A macOS dmg is built only on request: `gh workflow run build.yml --ref v0.1.0` attaches it to that release.
 # Docs-only PRs (Markdown, docs/, LICENSE) skip the build.
 on:
   pull_request:
@@ -24,23 +25,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  # Branch protection on main requires these two check names: do not change them.
+  windows:
+    name: "build (windows-latest, nsis, desk/src-tauri/target/release/bundle/nsis/*.exe)"
+    runs-on: windows-latest
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            bundles: nsis
-            artifact: desk/src-tauri/target/release/bundle/nsis/*.exe
-          - os: macos-latest # Apple Silicon
-            bundles: dmg
-            artifact: desk/src-tauri/target/release/bundle/dmg/*.dmg
-    runs-on: ${{ matrix.os }}
+    env:
+      NAME: perch-windows-latest
+      BUNDLES: nsis
+      ARTIFACT: desk/src-tauri/target/release/bundle/nsis/*.exe
     defaults:
       run:
         working-directory: desk
-    steps:
+    steps: &build-steps
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
@@ -61,17 +58,33 @@ jobs:
         run: cargo test --workspace
         working-directory: desk/src-tauri
       - name: Build installer
-        run: npm run tauri build -- --bundles ${{ matrix.bundles }}
+        run: npm run tauri build -- --bundles ${{ env.BUNDLES }}
       - uses: actions/upload-artifact@v6
         with:
-          name: perch-${{ matrix.os }}
-          path: ${{ matrix.artifact }}
+          name: ${{ env.NAME }}
+          path: ${{ env.ARTIFACT }}
           if-no-files-found: error
 
-  # One published release per tag, after both installers are built and the versions check out.
+  # Only on request. It stays a job with an `if` (not left out) because a skipped job counts as a passed check.
+  macos:
+    name: "build (macos-latest, dmg, desk/src-tauri/target/release/bundle/dmg/*.dmg)"
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 40
+    env:
+      NAME: perch-macos-latest
+      BUNDLES: dmg
+      ARTIFACT: desk/src-tauri/target/release/bundle/dmg/*.dmg
+    defaults:
+      run:
+        working-directory: desk
+    steps: *build-steps
+
+  # One published release per tag, after the installers are built and the versions check out.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # !cancelled() keeps a skipped macos job from skipping this one.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result != 'failure' && needs.macos.result != 'cancelled' }}
+    needs: [windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -96,5 +109,11 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+        # find, not a glob: a lone artifact is unpacked straight into dist, several get a directory each
         run: |
-          gh release create "$GITHUB_REF_NAME" --latest --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/*/*
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # already published: only add the dmg, never touch what is there
+            gh release upload "$GITHUB_REF_NAME" $(find dist -name '*.dmg')
+          else
+            gh release create "$GITHUB_REF_NAME" --latest --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" $(find dist -type f)
+          fi
