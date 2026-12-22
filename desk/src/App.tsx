@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { ChartNoAxesColumn, PanelLeftOpen } from "lucide-react";
 import "./App.css";
 import { useDesk } from "./lib/useDesk";
-import { HOME, isTauri, usageHistory, windowNew, paneCreate } from "./lib/backend";
+import { HOME, isTauri, usageHistory, windowNew, paneCreate, onNotice } from "./lib/backend";
 import { toSession } from "./lib/useTauriDesk";
 import type { Session } from "./lib/types";
 import Sidebar from "./components/Sidebar";
@@ -29,6 +29,11 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [usage, setUsage] = useState(() => window.location.hash.startsWith("#usage")); // #usage opens the usage view directly
   const [history, setHistory] = useState<Session[]>([]);
+  useEffect(() => { // a clicked notification goes to a pane: leave the usage view
+    if (!isTauri) return;
+    const off = onNotice(() => setUsage(false));
+    return () => { off.then((f) => f()); };
+  }, []);
   useEffect(() => {
     if (!isTauri) return;
     if (!usage) { setHistory([]); return; }

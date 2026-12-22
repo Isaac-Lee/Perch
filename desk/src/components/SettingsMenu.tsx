@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Minus, Plus, Settings } from "lucide-react";
 import type { AgentKind } from "../lib/types";
-import { THEMES, sameFolder, type NewPaneDefaults, type ThemeId } from "../lib/uiSettings";
+import { THEMES, sameFolder, loadNotify, saveNotify, useStored, type NewPaneDefaults, type ThemeId } from "../lib/uiSettings";
 import { isTauri, hermesStatus, hermesConnect, hermesDisconnect, hermesGatewayStop, type HermesStatus } from "../lib/backend";
 import { useDismiss } from "../lib/useDismiss";
 import { FONT_CHOICES, clampSize, type TermSettings } from "../lib/termSettings";
@@ -14,6 +14,7 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const notify = useStored("perch.notify", loadNotify);
   const close = useCallback(() => setOpen(false), []);
   const [hermes, setHermes] = useState<HermesStatus | null>(null);
   const [error, setError] = useState("");
@@ -96,6 +97,16 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
               <input type="checkbox" aria-label="Restore open sessions" checked={restorePanes} onChange={(e) => onRestorePanes(e.target.checked)} />
             </label>
             <div className="menu-help">New session은 이 에이전트와 폴더로 열립니다. Restore를 켜면 앱을 다시 열 때 열려 있던 칸을 같은 배치로 엽니다. Hermes는 같은 대화를 잇고, 셸, OpenCode, Oh My Pi는 같은 폴더에서 새로 엽니다.</div>
+          </div>
+          <div className="set-group">
+            <div className="set-title">Notifications</div>
+            <label className="set-row"><span>Finished</span>
+              <input type="checkbox" aria-label="Notify when finished" checked={notify.done} onChange={(e) => saveNotify({ ...loadNotify(), done: e.target.checked })} />
+            </label>
+            <label className="set-row"><span>Needs you</span>
+              <input type="checkbox" aria-label="Notify when a session needs you" checked={notify.needs} onChange={(e) => saveNotify({ ...loadNotify(), needs: e.target.checked })} />
+            </label>
+            <div className="menu-help">작업이 끝나거나 답이 필요할 때 OS 알림을 띄웁니다. 알림을 누르면 그 칸으로 갑니다.</div>
           </div>
           {isTauri && (
             <div className="set-group">

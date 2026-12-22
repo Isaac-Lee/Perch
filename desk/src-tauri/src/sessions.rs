@@ -65,6 +65,8 @@ pub struct SessionInfo {
     /// the last reply ended with a question (post_llm_call heuristic) and `ask` is its one-line preview
     pub asks: bool,
     pub ask: String,
+    /// first line of the last reply (notification body)
+    pub reply: String,
     pub subagents: Vec<Sub>,
     pub todos: Vec<Todo>,
     pub seen: u64,
@@ -140,6 +142,7 @@ pub(crate) fn parse_state(v: &Value) -> Option<SessionInfo> {
         pending,
         asks: v["asks"].as_bool().unwrap_or(false),
         ask: s("ask"),
+        reply: s("reply"),
         subagents,
         todos,
         seen: n("seen"),
@@ -518,7 +521,7 @@ pub fn usage_history_from(db: &Path) -> Vec<SessionInfo> {
         };
         out.push(SessionInfo {
             agent: "hermes".into(), session_id: id, state: "closed".into(), since: usage.started_at, turn_start: None, last_turn: None, busy_total: 0, steps: 0,
-            tool: String::new(), tool_detail: String::new(), prompt: String::new(), pending: None, asks: false, ask: String::new(), subagents: vec![], todos: vec![],
+            tool: String::new(), tool_detail: String::new(), prompt: String::new(), pending: None, asks: false, ask: String::new(), reply: String::new(), subagents: vec![], todos: vec![],
             seen: usage.started_at, pane_id: None, parent_id: None, pane: None, source: None, message_count: None, title, cwd, repo_root, branch, usage: Some(usage),
         });
     }

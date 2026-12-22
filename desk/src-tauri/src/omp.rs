@@ -104,7 +104,7 @@ pub fn usage_history_from(root: &Path) -> Vec<SessionInfo> {
         let (repo_root, branch) = if cwd.is_empty() { (None, None) } else { git.entry(cwd.clone()).or_insert_with(|| desk::git_info(Path::new(&cwd))).clone() };
         out.push(SessionInfo {
             agent: "omp".into(), session_id: id, state: "closed".into(), since: usage.started_at, turn_start: None, last_turn: None, busy_total: 0, steps: 0,
-            tool: String::new(), tool_detail: String::new(), prompt: String::new(), pending: None, asks: false, ask: String::new(), subagents: vec![], todos: vec![],
+            tool: String::new(), tool_detail: String::new(), prompt: String::new(), pending: None, asks: false, ask: String::new(), reply: String::new(), subagents: vec![], todos: vec![],
             seen: usage.started_at, pane_id: None, parent_id: None, pane: None, source: None, message_count: None, title, cwd, repo_root, branch, usage: Some(usage),
         });
     }

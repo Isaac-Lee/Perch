@@ -295,3 +295,12 @@ fn empty_perch_home_falls_back_to_home() {
     assert!(!cwd.path().join("sessions").exists());
     assert!(home.path().join(".perch/sessions/hermes-local-a.json").exists());
 }
+
+#[test]
+fn reply_keeps_first_line_until_next_turn() {
+    let text = "\n```\n## **Done**: fixed it\nmore";
+    let st = step(Value::Null, ev("post_llm_call", json!({"assistant_response": text})), 1);
+    assert_eq!(st["reply"], "Done**: fixed it");
+    let st = step(st, ev("pre_llm_call", json!({"user_message": "next"})), 2);
+    assert_eq!(st["reply"], "");
+}

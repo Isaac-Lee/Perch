@@ -1,6 +1,7 @@
 mod desk;
 mod gateway;
 mod hermes;
+mod notify;
 mod omp;
 mod pty;
 mod sessions;
@@ -16,6 +17,7 @@ pub fn run() {
     .manage(gateway::Chats::default())
     .manage(gateway::LegacyServe::default())
     .manage(sessions::Sessions::default())
+    .manage(notify::Shown::default())
     .setup(|app| {
       hermes::auto_update();
       sessions::start(app.handle().clone());
@@ -32,6 +34,7 @@ pub fn run() {
       desk::home_dir,
       desk::window_new,
       desk::window_focus,
+      notify::notify_session,
       desk::pane_focus,
       desk::clipboard_files,
       desk::session_approve,
