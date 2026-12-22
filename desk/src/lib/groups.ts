@@ -6,7 +6,7 @@ export const MY_TURN: SessionStateName[] = ["approval", "question"];
 
 const STALE_SEC = 600;
 const RECENT_SEC = 86400;
-const DROP_SEC = 604800;
+export const DROP_SEC = 604800;
 
 export type DisplayState = Exclude<SessionStateName, "idle"> | "stale" | "done" | "ready" | "reply";
 
@@ -196,9 +196,9 @@ export function splitNeedsYou(groups: Group[], now: number): { needs: { s: Sessi
 }
 
 /** q must already be trimmed and lowercased. */
-export const sessionTitle = (s: Session) => s.title || s.prompt;
+export const sessionTitle = (s: { title?: string | null; prompt: string }) => s.title || s.prompt;
 
-export function matchSession(s: Session, q: string): boolean {
+export function matchSession(s: { title?: string | null; prompt: string; cwd: string; branch: string | null }, q: string): boolean {
   const hay = [sessionTitle(s), s.cwd, s.branch].join(" ").toLowerCase();
   return q.split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
@@ -212,4 +212,11 @@ export function groupSummary(g: Group, now: number, readAt: Readonly<Record<stri
     else if (["running", "thinking", "tool"].includes(displayState(s, now))) working++;
   }
   return { mine, working, unread };
+}
+
+/** Sessions found outside Perch that are not in it yet: not open, not seen within the list's 7 days, not archived.
+ *  One that already fell off the list can be imported again. */
+export function importable<T extends { sessionId: string }>(found: T[], sessions: Session[], archived: ReadonlySet<string>, now: number): T[] {
+  const have = new Set(sessions.filter((s) => s.paneId || now - s.seen <= DROP_SEC || archived.has(s.sessionId)).map((s) => s.sessionId));
+  return found.filter((c) => !have.has(c.sessionId));
 }

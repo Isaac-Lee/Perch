@@ -1,6 +1,8 @@
 mod desk;
 mod gateway;
 mod hermes;
+mod import;
+mod notify;
 mod omp;
 mod pty;
 mod sessions;
@@ -16,6 +18,7 @@ pub fn run() {
     .manage(gateway::Chats::default())
     .manage(gateway::LegacyServe::default())
     .manage(sessions::Sessions::default())
+    .manage(notify::Shown::default())
     .setup(|app| {
       hermes::auto_update();
       sessions::start(app.handle().clone());
@@ -32,6 +35,7 @@ pub fn run() {
       desk::home_dir,
       desk::window_new,
       desk::window_focus,
+      notify::notify_session,
       desk::pane_focus,
       desk::clipboard_files,
       desk::session_approve,
@@ -41,12 +45,15 @@ pub fn run() {
       gateway::chat_close,
       sessions::sessions_snapshot,
       sessions::usage_history,
+      import::import_list,
+      import::import_sessions,
       sessions::session_force_idle,
       hermes::hermes_status,
       hermes::hermes_connect,
       hermes::hermes_disconnect,
       hermes::hermes_gateway_stop,
-      hermes::read_image
+      hermes::read_image,
+      hermes::read_dropped_image
     ])
     .on_window_event(|window, event| {
       if let tauri::WindowEvent::Destroyed = event {

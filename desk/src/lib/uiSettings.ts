@@ -89,6 +89,9 @@ export const loadNewPane = (firstFolder: string): NewPaneDefaults => {
 /** Reopen the panes that were open when the app closed. */
 export const loadRestorePanes = (): boolean => read<unknown>("perch.restorePanes", true) !== false;
 export const saveRestorePanes = (v: boolean) => write("perch.restorePanes", v);
+export interface NotifyPrefs { done: boolean; needs: boolean }
+export const loadNotify = (): NotifyPrefs => { const v = read<Partial<NotifyPrefs> | null>("perch.notify", null); return { done: v?.done !== false, needs: v?.needs !== false }; };
+export const saveNotify = (v: NotifyPrefs) => write("perch.notify", v);
 export interface OpenPane { agent: AgentKind; cwd: string; view: PaneView; sessionId: string | null }
 export const loadOpenPanes = (): OpenPane[] => {
   const v = read<unknown>("perch.openPanes", []);

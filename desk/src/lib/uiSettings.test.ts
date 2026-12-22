@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadPaneSizes, savePaneSizes, loadGraphSize, saveGraphSize, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived } from "./uiSettings";
+import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadPaneSizes, savePaneSizes, loadGraphSize, saveGraphSize, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived, loadNotify, saveNotify } from "./uiSettings";
 
 test("pushRecent moves to front, dedupes, caps at 8", () => {
   expect(pushRecent(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
@@ -183,4 +183,16 @@ test("writes notify subscribers and building on the stored value merges", () => 
   expect(loadArchived()).toEqual(["a", "b", "c"]);
   off();
   vi.unstubAllGlobals();
+});
+
+test("notify prefs default to on and tolerate junk", () => {
+  const store: Record<string, string> = {};
+  vi.stubGlobal("localStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
+  expect(loadNotify()).toEqual({ done: true, needs: true });
+  store["perch.notify"] = "{not json";
+  expect(loadNotify()).toEqual({ done: true, needs: true });
+  store["perch.notify"] = JSON.stringify({ done: "no" });
+  expect(loadNotify()).toEqual({ done: true, needs: true });
+  saveNotify({ done: false, needs: true });
+  expect(loadNotify()).toEqual({ done: false, needs: true });
 });

@@ -3,6 +3,8 @@ import { ArrowUpDown, Check, ChevronDown, ChevronRight, PanelLeftClose, Plus, Se
 import type { Group, Pane, Session } from "../lib/types";
 import { SESSION_SORTS, displayState, dropHiddenFolders, folderInUse, groupByStatus, nestBackground, groupSessions, groupSummary, isUnread, matchSession, moveInOrder, splitNeedsYou, waitingOnYou, type GroupBy, type SessionSort } from "../lib/groups";
 import SessionRow from "./SessionRow";
+import ImportDialog from "./ImportDialog";
+import { isTauri } from "../lib/backend";
 import { openGraph } from "../lib/paneGraph";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, MAX_ORDER, loadArchived, loadCollapsed, loadDismissed, saveDismissed, loadHiddenFolders, saveHiddenFolders, loadReadAt, saveReadAt, markRead, loadSessionOrder, loadSessionSort, loadGroupBy, saveGroupBy, saveArchived, saveCollapsed, saveSessionOrder, saveSessionSort, useStored } from "../lib/uiSettings";
 import { useScrollReveal } from "../lib/useScrollReveal";
@@ -166,6 +168,7 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
               onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} />
             {query ? <button className="icon-btn" aria-label="Clear search" onClick={() => setQuery("")}><X size={14} strokeWidth={1.5} /></button> : <kbd>{formatShortcut("search")}</kbd>}
           </label>
+          {isTauri && <ImportDialog sessions={sessions} now={min} />}
           <div className="menu-wrap" ref={sortRef}>
             <button className="icon-btn" aria-label="Sort sessions" aria-expanded={sortOpen} title={`Sort · ${SORT_LABEL[sort]}`} onClick={() => setSortOpen((v) => !v)}><ArrowUpDown size={16} strokeWidth={1.5} /></button>
             {sortOpen && (

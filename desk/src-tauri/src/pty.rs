@@ -28,18 +28,19 @@ pub fn command_for(agent: &str, windows: bool) -> (String, Vec<String>) {
     }
 }
 
-/// Like `command_for`, but hermes is started from its resolved executable in TUI mode (markdown, clickable links, image paste),
-/// optionally `--resume <id>`.
+/// Like `command_for`, but hermes is started from its resolved executable in TUI mode (markdown, clickable links, image paste).
+/// hermes and omp take `--resume <id>` (`pane_create` validates the id).
 pub fn launch(agent: &str, windows: bool, hermes_exe: Option<&std::path::Path>, resume: Option<&str>) -> Result<(String, Vec<String>), String> {
-    if agent != "hermes" {
-        return Ok(command_for(agent, windows));
-    }
-    let exe = hermes_exe.ok_or("hermes 실행 파일을 찾지 못했습니다")?;
-    let mut args = vec!["--tui".to_string()];
-    if let Some(id) = resume {
+    let (prog, mut args) = if agent == "hermes" {
+        let exe = hermes_exe.ok_or("hermes 실행 파일을 찾지 못했습니다")?;
+        (exe.to_string_lossy().into_owned(), vec!["--tui".to_string()])
+    } else {
+        command_for(agent, windows)
+    };
+    if let (true, Some(id)) = (agent == "hermes" || agent == "omp", resume) {
         args.extend(["--resume".to_string(), id.to_string()]);
     }
-    Ok((exe.to_string_lossy().into_owned(), args))
+    Ok((prog, args))
 }
 
 pub fn spawn(
@@ -213,6 +214,8 @@ mod tests {
         assert_eq!(launch("hermes", true, Some(exe), Some("local-1")).unwrap().1, vec!["--tui", "--resume", "local-1"]);
         assert!(launch("hermes", true, None, None).unwrap_err().contains("찾지 못했습니다"));
         assert_eq!(launch("shell", true, None, None).unwrap(), command_for("shell", true));
+        assert_eq!(launch("omp", true, None, Some("a1")).unwrap().1, vec!["/c", "omp", "--resume", "a1"]);
+        assert_eq!(launch("omp", false, None, Some("a1")).unwrap(), ("omp".to_string(), vec!["--resume".to_string(), "a1".to_string()]));
     }
 
     #[test]

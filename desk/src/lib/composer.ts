@@ -12,6 +12,16 @@ export const imageMime = (path: string): string => {
   return Object.keys(EXT).find((m) => EXT[m] === (e === "jpeg" ? "jpg" : e)) ?? "image/png";
 };
 
+/** Dropped paths split into images (by extension) and everything else, folders included. */
+export const splitDropped = (paths: string[]) => {
+  const images: string[] = [], others: string[] = [];
+  for (const p of paths) (/\.(png|jpe?g|gif|webp)$/i.test(p) ? images : others).push(p);
+  return { images, others };
+};
+
+// Tauri types the drag-drop position as physical, but on macOS wry already passes logical points.
+export const dropPoint = (p: { x: number; y: number }, mac: boolean, dpr: number) => (mac ? { x: p.x, y: p.y } : { x: p.x / dpr, y: p.y / dpr });
+
 // Chunked so a large image does not overflow the call stack.
 export function toBase64(bytes: Uint8Array): string {
   let s = "";

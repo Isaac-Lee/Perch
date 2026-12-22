@@ -279,3 +279,11 @@ button.row-line { width: 100%; text-align: left; }
 /* right-click menu for links (terminal and chat) */
 .link-menu-scrim { position: fixed; inset: 0; z-index: 99; }
 .menu.link-menu { position: fixed; right: auto; width: 140px; z-index: 100; }
+
+/* import dialog: fixed and centred, the sidebar can be as narrow as 200px */
+.menu.import { position: fixed; right: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, 92vw); max-height: 80vh; z-index: 100; display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: hidden; box-shadow: 0 4px 12px var(--shadow); }
+.import-list { flex: 1; min-height: 0; overflow-y: auto; }
+.import-list .menu-item { height: auto; padding: 4px 8px; cursor: pointer; }
+.import-text { flex: 1; min-width: 0; display: grid; }
+.import-foot { display: flex; align-items: center; gap: 8px; }
+.import-foot .btn:disabled { color: var(--text-3); cursor: default; }

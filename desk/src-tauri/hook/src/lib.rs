@@ -19,6 +19,13 @@ fn cut(s: &str) -> String {
     s.chars().take(80).collect()
 }
 
+/// First non-empty line of a reply without its leading markdown marks (notification body).
+fn first_line(text: &str) -> String {
+    text.lines().filter(|l| !l.trim_start().starts_with("```"))
+        .map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' ']))
+        .find(|l| !l.is_empty()).map(cut).unwrap_or_default()
+}
+
 fn is_item(l: &str) -> bool {
     let l = l.trim_start();
     let mut c = l.chars();
@@ -72,7 +79,7 @@ const FRAME_OPENERS: [&str; 11] = ["OUT-OF-BAND USER MESSAGE", "/OUT-OF-BAND USE
 const IMAGE_NOTE: &str = "[The user sent an image";
 
 /// The prompt to show for a user message: a steer wrapper is unwrapped; None = a Hermes control frame (keep the old prompt).
-fn user_prompt(msg: &str) -> Option<String> {
+pub fn user_prompt(msg: &str) -> Option<String> {
     let t = msg.trim();
     if let Some(a) = t.find("[OUT-OF-BAND USER MESSAGE") {
         let rest = &t[a..];
@@ -117,7 +124,7 @@ fn set_state(st: &mut Value, name: &str, now: u64) {
 
 fn new_state(sid: &str, now: u64) -> Value {
     json!({"agent":"hermes","sessionId":sid,"state":"idle","since":now,"turnStart":null,"lastTurn":null,"busyTotal":0,"steps":0,
-        "tool":"","toolDetail":"","prompt":"","pending":null,"asks":false,"ask":"","subagents":{},"todos":[],"seen":now})
+        "tool":"","toolDetail":"","prompt":"","pending":null,"asks":false,"ask":"","reply":"","subagents":{},"todos":[],"seen":now})
 }
 
 /// Pure transition for one session file. `state` is Null when no file exists. None = delete the file.
@@ -144,6 +151,7 @@ pub fn apply(state: Value, event: &Value, now: u64) -> Option<Value> {
             st["pending"] = Value::Null;
             st["asks"] = json!(false);
             st["ask"] = json!("");
+            st["reply"] = json!("");
             set_state(&mut st, "thinking", now);
         }
         // Late tool events (e.g. the post-turn memory/skill review fork shares the session id and fires tool hooks after
@@ -156,7 +164,9 @@ pub fn apply(state: Value, event: &Value, now: u64) -> Option<Value> {
             set_state(&mut st, "tool", now);
         }
         "post_llm_call" => {
-            let q = last_question(ex["assistant_response"].as_str().unwrap_or(""));
+            let text = ex["assistant_response"].as_str().unwrap_or("");
+            st["reply"] = json!(first_line(text));
+            let q = last_question(text);
             st["asks"] = json!(q.is_some());
             st["ask"] = json!(q.unwrap_or_default());
         }
@@ -237,12 +247,17 @@ pub fn apply(state: Value, event: &Value, now: u64) -> Option<Value> {
     Some(st)
 }
 
-fn safe_id(id: &str) -> bool {
+/// Ids usable as a file name and, for omp resume, as a `cmd.exe` argument.
+pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() < 200 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn session_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("hermes-{id}.json"))
+}
+
+pub fn state_file(dir: &Path, agent: &str, id: &str) -> PathBuf {
+    if agent == "hermes" { session_file(dir, id) } else { dir.join(format!("{agent}-{id}.json")) }
 }
 
 struct Lock(Option<PathBuf>);
@@ -287,6 +302,7 @@ fn write(file: &Path, v: &Value) -> Option<()> {
     fs::write(&t, serde_json::to_vec(v).ok()?).ok()?;
     if fs::rename(&t, file).is_err() {
         let _ = fs::remove_file(&t);
+        return None;
     }
     Some(())
 }
@@ -332,6 +348,41 @@ pub fn force_idle(dir: &Path, id: &str, now: u64) -> bool {
     st["toolDetail"] = json!("");
     st["seen"] = json!(now);
     set_state(&mut st, "idle", now);
+    write(&file, &st).is_some()
+}
+
+/// Bumps `seen` of an existing state file so the session stays listed. False when there is none (or it cannot be written).
+pub fn touch(dir: &Path, agent: &str, id: &str, now: u64) -> bool {
+    if !safe_id(id) {
+        return false;
+    }
+    let file = state_file(dir, agent, id);
+    let _l = lock(&file);
+    let mut st = read(&file);
+    if !st.is_object() {
+        return false;
+    }
+    st["seen"] = json!(now);
+    write(&file, &st).is_some()
+}
+
+/// A session made outside Perch enters the list as a closed one. An existing file only gets `seen` bumped.
+/// `seen` is the import time, not the session's age, or an old session would drop off the list at once.
+pub fn import_closed(dir: &Path, agent: &str, id: &str, prompt: &str, title: &str, cwd: &str, now: u64) -> bool {
+    if !safe_id(id) || fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    if touch(dir, agent, id, now) {
+        return true;
+    }
+    let file = state_file(dir, agent, id);
+    let _l = lock(&file);
+    let mut st = new_state(id, now);
+    st["agent"] = json!(agent);
+    st["state"] = json!("closed");
+    st["prompt"] = json!(prompt);
+    st["title"] = json!(title);
+    st["cwd"] = json!(cwd);
     write(&file, &st).is_some()
 }
 

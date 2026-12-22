@@ -29,7 +29,7 @@ export type PaneInfo = { id: string; agent: AgentKind; cwd: string; repoRoot: st
 export type SessionInfo = {
   agent: AgentKind; sessionId: string; state: string; since: number; turnStart: number | null; lastTurn: number | null; busyTotal?: number; steps: number;
   tool: string; toolDetail: string; prompt: string; pending: { kind: string; id: string; text: string } | null;
-  asks?: boolean; ask?: string;
+  asks?: boolean; ask?: string; reply?: string;
   subagents: { id: string; role: string; goal: string; start: number; tool?: string }[];
   todos: { text: string; status: string }[]; seen: number;
   paneId: string | null; parentId?: string | null; title: string | null; cwd: string; repoRoot: string | null; branch: string | null;
@@ -64,6 +64,9 @@ export const hermesConnect = () => invoke<HermesStatus>("hermes_connect");
 export const hermesDisconnect = () => invoke<HermesStatus>("hermes_disconnect");
 export const hermesGatewayStop = () => invoke<void>("hermes_gateway_stop");
 export const usageHistory = () => invoke<SessionInfo[]>("usage_history");
+export type ImportCandidate = { agent: AgentKind; sessionId: string; title: string | null; prompt: string; cwd: string; repoRoot: string | null; branch: string | null; lastUsed: number };
+export const importList = () => invoke<ImportCandidate[]>("import_list");
+export const importSessions = (sessions: { agent: AgentKind; sessionId: string }[]) => invoke<void>("import_sessions", { sessions });
 export function paneAttach(id: string, cols: number, rows: number, onData: (bytes: Uint8Array) => void): Promise<void> {
   const channel = new Channel();
   channel.onmessage = (m) => onData(new Uint8Array(m as ArrayBuffer | number[]));
@@ -71,6 +74,8 @@ export function paneAttach(id: string, cols: number, rows: number, onData: (byte
 }
 /** Bytes of an image Hermes stored earlier (restricted to image files under the Hermes home). */
 export const readImage = async (path: string): Promise<Uint8Array> => new Uint8Array(await invoke<ArrayBuffer>("read_image", { path }));
+/** Bytes of an image file the user dropped on the chat input (any location; the content must be an image). */
+export const readDroppedImage = async (path: string): Promise<Uint8Array> => new Uint8Array(await invoke<ArrayBuffer>("read_dropped_image", { path }));
 export const openUrl = (url: string) => invoke<void>("open_url", { url });
 export const paneWrite = (id: string, data: string) => invoke<void>("pane_write", { id, data });
 export const paneResize = (id: string, cols: number, rows: number) => invoke<void>("pane_resize", { id, cols, rows });
@@ -78,6 +83,9 @@ export const paneClose = (id: string) => invoke<void>("pane_close", { id });
 export const deskSnapshot = () => invoke<PaneInfo[]>("desk_snapshot");
 export const windowNew = () => invoke<void>("window_new");
 export const windowFocus = (label: string) => invoke<void>("window_focus", { label });
+export const notifySession = (sessionId: string, key: string, title: string, body: string, urgent: boolean) => invoke<void>("notify_session", { sessionId, key, title, body, urgent });
+/** A clicked notification. Only this window: a plain listen() would also receive events emitted to other windows. */
+export const onNotice = (cb: (sessionId: string) => void): Promise<() => void> => getCurrentWindow().listen<string>("desk://notice", (e) => cb(e.payload));
 export const paneFocus = (id: string) => invoke<void>("pane_focus", { id });
 export const onFocusPane = (cb: (id: string) => void): Promise<() => void> => listen<string>("desk://focus", (e) => cb(e.payload));
 export const onChatApprove = (cb: (p: { paneId: string; allow: boolean }) => void): Promise<() => void> => listen<{ paneId: string; allow: boolean }>("desk://chat-approve", (e) => cb(e.payload));

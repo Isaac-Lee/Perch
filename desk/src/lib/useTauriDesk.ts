@@ -3,7 +3,11 @@ import { WINDOW, deskSnapshot, emitChatFork, emitChatStop, onFocusPane, onPanes,
 import type { AgentKind, Pane, PaneView, Session } from "./types";
 import { FOCUS_PANE_EVENT } from "./forkPrefill";
 import { folderName } from "../mock/sessions";
+import { useNotify } from "./useNotify";
 import { loadOpenPanes, loadRestorePanes, saveOpenPanes } from "./uiSettings";
+
+/** Agents whose saved conversation a new pane can continue. */
+export const canResume = (a: AgentKind) => a === "hermes" || a === "omp";
 
 // Reopen last run's panes once per app start, in the first window only, and only into an empty desk.
 let restoring: Promise<void> | undefined;
@@ -13,9 +17,9 @@ const restoreOnce = () => restoring ??= (async () => {
   if (cur.length) return;
   const known = new Set(ss.map((s) => s.sessionId));
   for (const p of loadOpenPanes()) {
-    if (p.sessionId && !known.has(p.sessionId)) continue; // its state file is gone
+    if (p.sessionId && !known.has(p.sessionId) && p.agent !== "omp") continue; // its state file is gone (omp has no hook, so may never have had one)
     // ponytail: shell/OpenCode panes reopen fresh in the same folder; a skipped or failed pane shifts later layout slots by one
-    await paneCreate(p.agent, p.cwd, p.agent === "hermes" ? p.sessionId ?? undefined : undefined, p.agent === "hermes" ? p.view : undefined).catch(console.error);
+    await paneCreate(p.agent, p.cwd, canResume(p.agent) ? p.sessionId ?? undefined : undefined, p.agent === "hermes" ? p.view : undefined).catch(console.error);
   }
 })().catch(console.error);
 
@@ -103,9 +107,10 @@ export function useTauriDesk(hermesView: PaneView = "chat") {
     }
     const info = s.paneId ? infosRef.current.find((i) => i.id === s.paneId) : undefined;
     if (info) focusPaneInfo(info);
-    // 에이전트별 resume은 백엔드 `pane_create`의 resume 처리에 추가한다. 그 전까지 hermes 외에는 새 칸만 연다.
-    else (s.agent === "hermes" ? paneCreate("hermes", s.cwd, sessionId, hermesViewRef.current) : paneCreate(s.agent, s.cwd)).then(setFocused, console.error);
+    // 에이전트별 resume은 백엔드 `pane_create`의 resume 처리에 추가한다. 그 전까지 다른 에이전트는 새 칸만 연다.
+    else paneCreate(s.agent, s.cwd, canResume(s.agent) ? sessionId : undefined, s.agent === "hermes" ? hermesViewRef.current : undefined).then(setFocused, console.error);
   }, [focusPaneInfo]);
+  useNotify(sInfos, infos, focusedPaneId, focusSession);
   const stop = useCallback((sessionId: string) => {
     const paneId = sInfosRef.current.find((x) => x.sessionId === sessionId)?.paneId ?? infosRef.current.find((i) => i.sessionId === sessionId)?.id ?? sessionId;
     if (infosRef.current.find((i) => i.id === paneId)?.view === "chat") emitChatStop(paneId).catch(console.error); // the chat pane resyncs with the gateway and clears the hook file itself
