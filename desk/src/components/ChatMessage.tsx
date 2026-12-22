@@ -51,6 +51,11 @@ function UserBubble({ item, actions }: { item: Extract<ChatItem, { kind: "user" 
   const atts = att.atts.map(({ path, mime, kept }) => ({ path, mime, ...(kept ? { kept } : {}) }));
   const busy = (!draft.trim() && !att.atts.length && !att.files.length) || att.uploading > 0 || off;
   const done = () => { setMode(""); att.reset(); };
+  const editing = mode === "edit" || mode === "ask-overwrite";
+  useEffect(() => { // caret to the end once, when the editor opens
+    const el = textRef.current;
+    if (editing && el) { el.setSelectionRange(el.value.length, el.value.length); el.scrollTop = el.scrollHeight; }
+  }, [editing]);
   const confirm = (go: () => void) => (
     <div className="chat-act-confirm" role="alert">
       <span>{a?.busy ? "진행 중인 작업을 멈추고, 이 메시지와 그 뒤 대화(대기 중인 메시지 포함)를 지웁니다. 되돌릴 수 없습니다" : "이 메시지와 그 뒤 대화가 지워집니다. 되돌릴 수 없습니다"}</span>
