@@ -1,4 +1,4 @@
-//! Oh My Pi (`omp`) token usage, read from its session logs. Read-only, no hook, nothing registered into omp.
+//! Oh My Pi (`omp`) token usage and session list, read from its session logs. Read-only, no hook, nothing registered into omp.
 //! Layout (can1357/oh-my-pi): `<agent dir>/sessions/<encoded cwd>/<timestamp>_<id>.jsonl`, `<agent dir>` = `$PI_CODING_AGENT_DIR`
 //! or `~/<$PI_CONFIG_DIR or .omp>/agent` (packages/utils/src/dirs.ts). Line 1 is a `title` slot, then the `session` header
 //! (id, cwd, timestamp, title) and `message` entries whose assistant `usage` has input/output/cacheRead/cacheWrite/cost.total
@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 const MAX_FILES: usize = 3000;
 const MAX_BYTES: u64 = 64 << 20; // per file; a longer log counts only its first 64 MiB
+// the import list reads no further than this to find the first user message
+const HEAD_BYTES: u64 = 4 << 20;
+const HEAD_LINES: usize = 200;
 
 // ponytail: XDG_* data dirs and named profiles (OMP_PROFILE) relocate omp's sessions; not followed, add when asked.
 pub fn sessions_root() -> PathBuf {
@@ -87,8 +90,8 @@ fn parse(r: impl BufRead, seen: &mut HashSet<String>) -> Option<(String, String,
     (u.input + u.output + u.cache_read + u.cache_write > 0).then(|| (id, cwd, slot.or(title), u))
 }
 
-/// Every omp session under `root` that has tokens, as closed sessions (empty if the folder is missing).
-pub fn usage_history_from(root: &Path) -> Vec<SessionInfo> {
+/// Session logs under `root`, oldest first, at most the newest MAX_FILES.
+fn session_files(root: &Path) -> Vec<PathBuf> {
     let ls = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
     let mut files: Vec<PathBuf> = ls(root).into_iter().filter(|p| p.is_dir()).flat_map(|d| ls(&d))
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.is_file()).collect();
@@ -97,6 +100,55 @@ pub fn usage_history_from(root: &Path) -> Vec<SessionInfo> {
     if files.len() > MAX_FILES {
         files.drain(..files.len() - MAX_FILES);
     }
+    files
+}
+
+pub struct Head {
+    pub id: String,
+    pub cwd: String,
+    pub title: Option<String>,
+    pub prompt: String,
+    /// file mtime, epoch seconds
+    pub last_used: u64,
+}
+
+/// Title slot, `session` header and first user message; stops there. None without a header or a user message.
+fn head(r: impl Read) -> Option<(String, String, Option<String>, String)> {
+    let (mut id, mut cwd, mut title, mut slot) = (None, String::new(), None, None);
+    for line in BufReader::new(r.take(HEAD_BYTES)).lines().take(HEAD_LINES).map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let st = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
+        match v.get("type").and_then(Value::as_str) {
+            Some("title") => slot = st("title"),
+            Some("session") if id.is_none() => (id, cwd, title) = (st("id"), st("cwd").unwrap_or_default(), st("title")),
+            Some("message") if v["message"]["role"] == "user" => {
+                return Some((id?, cwd, slot.or(title), crate::import::prompt_text(&v["message"]["content"])));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every resumable-looking omp session under `root`; an id repeated in several files keeps the newest.
+pub fn heads(root: &Path) -> Vec<Head> {
+    let mut out: HashMap<String, Head> = HashMap::new();
+    for p in session_files(root) {
+        let Ok(f) = File::open(&p) else { continue };
+        let last_used = f.metadata().and_then(|m| m.modified()).ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let Some((id, cwd, title, prompt)) = head(f) else { continue };
+        if !perch_hook::safe_id(&id) || id.starts_with('-') || out.get(&id).is_some_and(|h| h.last_used > last_used) {
+            continue;
+        }
+        out.insert(id.clone(), Head { id, cwd, title, prompt, last_used });
+    }
+    out.into_values().collect()
+}
+
+/// Every omp session under `root` that has tokens, as closed sessions (empty if the folder is missing).
+pub fn usage_history_from(root: &Path) -> Vec<SessionInfo> {
+    let files = session_files(root);
     let (mut seen, mut git, mut out) = (HashSet::new(), HashMap::new(), vec![]);
     for p in files {
         let Ok(f) = File::open(&p) else { continue };
@@ -140,6 +192,24 @@ not json at all
         assert!(parse(LOG.as_bytes(), &mut seen).is_some());
         assert!(parse(LOG.as_bytes(), &mut seen).is_none(), "a fork's copied entries are not counted twice");
         assert!(parse(&b""[..], &mut HashSet::new()).is_none());
+    }
+
+    #[test]
+    fn reads_heads() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("--w-app--");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("1_s1.jsonl"), LOG).unwrap();
+        std::fs::write(d.join("2_s2.jsonl"), r#"{"type":"session","id":"s2","cwd":"/w"}
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"  fix\n it "},{"type":"image","data":"x"}]}}"#).unwrap();
+        std::fs::write(d.join("3_empty.jsonl"), r#"{"type":"session","id":"s3","cwd":"/w"}"#).unwrap();
+        std::fs::write(d.join("4_bad.jsonl"), r#"{"type":"session","id":"a&b"}
+{"type":"message","message":{"role":"user","content":"x"}}"#).unwrap();
+        let mut h = heads(t.path());
+        h.sort_by(|a, b| a.id.cmp(&b.id));
+        let got: Vec<_> = h.iter().map(|h| (h.id.as_str(), h.cwd.as_str(), h.title.as_deref(), h.prompt.as_str())).collect();
+        assert_eq!(got, [("s1", "/w/app", Some("Fix the build"), "hi"), ("s2", "/w", None, "fix it")]);
+        assert!(h[0].last_used > 0);
     }
 
     #[test]

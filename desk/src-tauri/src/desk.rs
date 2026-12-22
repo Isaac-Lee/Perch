@@ -79,7 +79,8 @@ fn relink_entries(entries: &mut [Entry], sessions: &[SessionInfo], first_seen: &
     }
     let taken: HashSet<&str> = entries.iter().filter_map(|e| e.info.session_id.as_deref()).collect();
     let mut free: Vec<(u64, String)> = sessions.iter()
-        .filter(|s| !taken.contains(s.session_id.as_str()) && !s.session_id.starts_with("bg_"))
+        // closed ones are not what a waiting pane just started (e.g. a session imported after the pane opened)
+        .filter(|s| !taken.contains(s.session_id.as_str()) && !s.session_id.starts_with("bg_") && s.state != "closed")
         .filter_map(|s| first_seen.get(&s.session_id).filter(|&&t| t > 0).map(|&t| (t, s.session_id.clone())))
         .collect();
     free.sort();
@@ -194,6 +195,15 @@ fn check_cwd(cwd: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_resume(agent: &str, id: &str) -> Result<(), String> {
+    let ok = !id.starts_with('-') && match agent {
+        "hermes" => !id.is_empty(),
+        "omp" => perch_hook::safe_id(id), // goes through `cmd.exe /c` on Windows
+        _ => false,
+    };
+    if ok { Ok(()) } else { Err("resume은 hermes, omp 세션 id에만 쓸 수 있습니다".into()) }
+}
+
 #[tauri::command]
 pub async fn pane_create(
     app: AppHandle,
@@ -215,14 +225,16 @@ pub async fn pane_create(
         Some(v) => return Err(format!("알 수 없는 보기: {v}")),
     };
     if let Some(r) = &resume {
-        if agent != "hermes" || r.is_empty() || r.starts_with('-') {
-            return Err("resume은 hermes 세션 id에만 쓸 수 있습니다".into());
-        }
+        check_resume(&agent, r)?;
     }
     check_cwd(&cwd)?;
     // One spelling per folder: the repo root is the sidebar group key.
     let cwd = if cfg!(windows) { cwd.replace('/', "\\") } else { cwd };
     let (repo_root, branch) = git_info(Path::new(&cwd));
+    if let (true, Some(r)) = (agent == "omp", &resume) {
+        // omp has no hook to do this: keep the row listed after a long-open pane closes
+        perch_hook::touch(&perch_hook::home().join("sessions"), "omp", r, perch_hook::now());
+    }
     let created_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -505,6 +517,15 @@ mod tests {
         assert!(check_cwd("  ").is_err());
         assert!(check_cwd("/no/such/perch/dir").is_err());
         assert!(check_cwd(std::env::temp_dir().to_str().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn resume_ids() {
+        assert!(check_resume("hermes", "local-1").is_ok() && check_resume("omp", "0199-ab_C").is_ok());
+        for bad in ["", "-x", "a&calc", "a b", "a\"b", "a|b", "%X%"] {
+            assert!(check_resume("omp", bad).is_err(), "{bad}");
+        }
+        assert!(check_resume("hermes", "-x").is_err() && check_resume("shell", "a").is_err());
     }
 
     fn entry(id: &str, agent: &str, created_ms: u64, session: Option<&str>) -> Entry {

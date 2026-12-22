@@ -1,4 +1,4 @@
-use perch_hook::{apply, run};
+use perch_hook::{apply, import_closed, run, session_file, touch};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -294,4 +294,21 @@ fn empty_perch_home_falls_back_to_home() {
     assert!(o.status.success() && o.stdout.is_empty());
     assert!(!cwd.path().join("sessions").exists());
     assert!(home.path().join(".perch/sessions/hermes-local-a.json").exists());
+}
+
+#[test]
+fn import_writes_closed_once_then_only_bumps_seen() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("sessions");
+    let read = |n: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(d.join(n)).unwrap()).unwrap() };
+    assert!(import_closed(&d, "omp", "a-1", "first", "T", "/w", 100));
+    let v = read("omp-a-1.json");
+    assert_eq!((v["agent"].as_str(), v["state"].as_str(), v["seen"].as_u64(), v["since"].as_u64()), (Some("omp"), Some("closed"), Some(100), Some(100)));
+    assert_eq!((v["prompt"].as_str(), v["title"].as_str(), v["cwd"].as_str()), (Some("first"), Some("T"), Some("/w")));
+    assert!(import_closed(&d, "omp", "a-1", "other", "U", "/x", 200));
+    let v = read("omp-a-1.json");
+    assert_eq!((v["title"].as_str(), v["since"].as_u64(), v["seen"].as_u64()), (Some("T"), Some(100), Some(200)));
+    assert!(import_closed(&d, "hermes", "h1", "", "", "", 100) && session_file(&d, "h1").exists());
+    assert!(!import_closed(&d, "omp", "../x", "", "", "", 1));
+    assert!(!touch(&d, "omp", "none", 1) && !d.join("omp-none.json").exists());
 }

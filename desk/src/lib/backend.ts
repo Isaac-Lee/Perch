@@ -64,6 +64,9 @@ export const hermesConnect = () => invoke<HermesStatus>("hermes_connect");
 export const hermesDisconnect = () => invoke<HermesStatus>("hermes_disconnect");
 export const hermesGatewayStop = () => invoke<void>("hermes_gateway_stop");
 export const usageHistory = () => invoke<SessionInfo[]>("usage_history");
+export type ImportCandidate = { agent: AgentKind; sessionId: string; title: string | null; prompt: string; cwd: string; repoRoot: string | null; branch: string | null; lastUsed: number };
+export const importList = () => invoke<ImportCandidate[]>("import_list");
+export const importSessions = (sessions: { agent: AgentKind; sessionId: string }[]) => invoke<void>("import_sessions", { sessions });
 export function paneAttach(id: string, cols: number, rows: number, onData: (bytes: Uint8Array) => void): Promise<void> {
   const channel = new Channel();
   channel.onmessage = (m) => onData(new Uint8Array(m as ArrayBuffer | number[]));

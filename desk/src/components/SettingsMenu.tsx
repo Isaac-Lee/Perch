@@ -95,7 +95,7 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
             <label className="set-row"><span>Restore</span>
               <input type="checkbox" aria-label="Restore open sessions" checked={restorePanes} onChange={(e) => onRestorePanes(e.target.checked)} />
             </label>
-            <div className="menu-help">New session은 이 에이전트와 폴더로 열립니다. Restore를 켜면 앱을 다시 열 때 열려 있던 칸을 같은 배치로 엽니다. Hermes는 같은 대화를 잇고, 셸, OpenCode, Oh My Pi는 같은 폴더에서 새로 엽니다.</div>
+            <div className="menu-help">New session은 이 에이전트와 폴더로 열립니다. Restore를 켜면 앱을 다시 열 때 열려 있던 칸을 같은 배치로 엽니다. Hermes와, 이어 열었거나 가져온 Oh My Pi 세션은 같은 대화를 잇고, 나머지는 같은 폴더에서 새로 엽니다.</div>
           </div>
           {isTauri && (
             <div className="set-group">

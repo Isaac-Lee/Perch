@@ -36,7 +36,7 @@ export default function App() {
     usageHistory().then((h) => { if (!dead) setHistory(h.map((s) => toSession(s))); }, console.error);
     return () => { dead = true; };
   }, [usage]);
-  const usageSessions = isTauri && history.length ? [...history.filter((h) => !d.sessions.some((s) => s.sessionId === h.sessionId)), ...d.sessions] : d.sessions;
+  const usageSessions = isTauri && history.length ? [...history.filter((h) => !d.sessions.some((s) => s.sessionId === h.sessionId)), ...d.sessions.map((s) => (s.usage ? s : { ...s, usage: history.find((h) => h.sessionId === s.sessionId)?.usage ?? null }))] : d.sessions;
   const [help, setHelp] = useState(false);
   const [term, setTerm] = useState(loadTerm);
   useEffect(() => saveTerm(term), [term]);
@@ -115,7 +115,7 @@ export default function App() {
         <PaneGrid panes={d.panes} layout={layout} sizes={sizes} onSizes={resizePanes} onMove={movePaneTo} sessions={d.sessions} focusedPaneId={d.focusedPaneId}
           onFocus={d.focusPane} onClose={d.closePane} stopped={d.stopped} onStop={d.stop} onFocusSession={d.focusSession} />
         </div>
-        {usage && <UsageView sessions={usageSessions} now={d.now} onPick={(id) => { const h = d.sessions.some((x) => x.sessionId === id) ? null : history.find((x) => x.sessionId === id); if (h) paneCreate("hermes", h.cwd, id, newPane.view).then(d.focusPane, console.error); /* history-only session: resume it */ else d.focusSession(id); setUsage(false); }} onClose={() => setUsage(false)} />}
+        {usage && <UsageView sessions={usageSessions} now={d.now} onPick={(id) => { const h = d.sessions.some((x) => x.sessionId === id) ? null : history.find((x) => x.sessionId === id); if (h) paneCreate(h.agent, h.cwd, id, h.agent === "hermes" ? newPane.view : undefined).then(d.focusPane, console.error); /* history-only session: resume it */ else d.focusSession(id); setUsage(false); }} onClose={() => setUsage(false)} />}
       </div>
     </div>
     </TermCtx.Provider>

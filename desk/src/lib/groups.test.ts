@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { COMMON_LABEL, displayState, dropHiddenFolders, groupSessions, groupSummary, groupByStatus, isUnread, nestBackground, splitNeedsYou, matchSession, moveInOrder, shownSeconds } from "./groups";
+import { COMMON_LABEL, displayState, dropHiddenFolders, groupSessions, groupSummary, groupByStatus, isUnread, nestBackground, splitNeedsYou, matchSession, moveInOrder, shownSeconds, importable } from "./groups";
 import type { Session } from "./types";
 
 const NOW = 1_000_000;
@@ -302,4 +302,12 @@ test("hidden folders drop out of the list unless still in use (open pane, workin
   const g = groupSessions([mk({ repoRoot: "/w/old" }), mk({ repoRoot: "/w/live", paneId: "p1" }), mk({ repoRoot: "/w/busy", state: "running" }), mk({ repoRoot: "/w/keep" })], NOW);
   const hidden = new Set(["/w/old", "/w/live", "/w/busy"]);
   expect(dropHiddenFolders(g, hidden, NOW).map((x) => x.key).sort()).toEqual(["/w/busy", "/w/keep", "/w/live"]);
+});
+
+test("importable leaves out sessions already in Perch", () => {
+  const old = NOW - 8 * 86400;
+  const sessions = [mk({ sessionId: "open", paneId: "p1", seen: old }), mk({ sessionId: "recent" }), mk({ sessionId: "kept", seen: old }), mk({ sessionId: "dropped", seen: old })];
+  const found = ["open", "recent", "kept", "dropped", "new", "gone"].map((sessionId) => ({ sessionId }));
+  // "gone" is archived but has no file any more: importable
+  expect(importable(found, sessions, new Set(["kept", "gone"]), NOW).map((c) => c.sessionId)).toEqual(["dropped", "new", "gone"]);
 });

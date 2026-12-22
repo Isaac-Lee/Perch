@@ -148,8 +148,9 @@ pub(crate) fn parse_state(v: &Value) -> Option<SessionInfo> {
         pane: v["pane"].as_str().filter(|s| !s.is_empty()).map(String::from),
         source: None,
         message_count: None,
-        title: None,
-        cwd: String::new(),
+        // only imported sessions carry these; for Hermes state.db overrides them (see `enrich`)
+        title: v["title"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        cwd: s("cwd"),
         repo_root: None,
         branch: None,
         usage: None,
@@ -214,17 +215,22 @@ fn query_db(db: &Path, id: &str) -> Option<Db> {
 
 fn enrich(db: &Path, info: &mut SessionInfo) {
     if let Some(d) = query_db(db, &info.session_id) {
-        info.title = d.title;
-        info.cwd = d.cwd.unwrap_or_default();
+        info.title = d.title.or(info.title.take());
+        info.cwd = d.cwd.unwrap_or_else(|| std::mem::take(&mut info.cwd));
         info.repo_root = d.repo_root;
         info.branch = d.branch;
         info.usage = Some(d.usage);
         info.source = d.source;
         info.message_count = d.message_count;
-        // Hermes often leaves git_repo_root/git_branch empty; without them a closed session falls into "Shared workspace".
-        if info.repo_root.is_none() && !info.cwd.is_empty() {
-            (info.repo_root, info.branch) = crate::desk::git_info(Path::new(&info.cwd));
-        }
+    }
+}
+
+/// Hermes often leaves git_repo_root/git_branch empty, and imported omp files have none; without them a closed session falls into "Shared workspace".
+fn fill_git(info: &mut SessionInfo) {
+    if info.repo_root.is_none() && !info.cwd.is_empty() {
+        let (root, branch) = desk::git_info(Path::new(&info.cwd));
+        info.repo_root = root;
+        info.branch = info.branch.take().or(branch);
     }
 }
 
@@ -273,7 +279,10 @@ impl Poller {
                     continue;
                 };
                 let info = serde_json::from_str::<Value>(&text).ok().and_then(|v| parse_state(&v)).map(|mut i| {
-                    enrich(&self.db, &mut i);
+                    if i.agent == "hermes" {
+                        enrich(&self.db, &mut i);
+                    }
+                    fill_git(&mut i);
                     i
                 });
                 self.files.insert(name, Cached { key, info });
@@ -326,6 +335,10 @@ pub fn decorate(mut base: Vec<SessionInfo>, panes: &[PaneInfo]) -> Vec<SessionIn
             }
             s.repo_root = s.repo_root.take().or_else(|| p.repo_root.clone());
             s.branch = s.branch.take().or_else(|| p.branch.clone());
+            // no hook reports omp state, so an open imported one would otherwise read "Closed"
+            if s.agent == "omp" && s.state == "closed" {
+                s.state = "plain".into();
+            }
         }
     }
     // Sessions Hermes runs on its own are not the user's: cron, subagent, unparented /background, never-prompted.
@@ -650,6 +663,29 @@ mod tests {
         assert_eq!((u.model.as_str(), u.started_at, u.input, u.output, u.cache_read, u.cache_write, u.reasoning, u.api_calls, u.cost_usd),
                    ("m", 1700000000, 10, 20, 30, 40, 50, 6, Some(0.25)));
         assert!(s[1].usage.is_none() && s[1].title.is_none(), "no row -> no enrichment");
+    }
+
+    #[test]
+    fn imported_files_and_open_omp() {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("state.db");
+        make_db(&db, "h");
+        Connection::open(&db).unwrap().execute_batch("INSERT INTO sessions (id) VALUES ('bare');").unwrap();
+        let dir = t.path().join("s");
+        for (agent, id) in [("hermes", "h"), ("hermes", "bare"), ("omp", "h2")] {
+            assert!(perch_hook::import_closed(&dir, agent, id, "p", "File title", "/file", 1));
+        }
+        let mut p = Poller::new(dir, db);
+        p.scan(0);
+        let s = p.snapshot();
+        let got: Vec<_> = s.iter().map(|x| (x.session_id.as_str(), x.title.as_deref().unwrap(), x.cwd.as_str())).collect();
+        assert_eq!(got, [("bare", "File title", "/file"), ("h", "T", "/w"), ("h2", "File title", "/file")]);
+        let pane = PaneInfo {
+            id: "p1".into(), agent: "omp".into(), cwd: "/file".into(), repo_root: None, branch: None, window: "main".into(),
+            created_at: 0, session_id: Some("h2".into()), view: "tui".into(),
+        };
+        let states: Vec<String> = decorate(s, &[pane]).into_iter().map(|x| x.state).collect();
+        assert_eq!(states, ["closed", "closed", "plain"]);
     }
 
     #[test]

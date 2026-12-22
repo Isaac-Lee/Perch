@@ -1,6 +1,7 @@
 mod desk;
 mod gateway;
 mod hermes;
+mod import;
 mod omp;
 mod pty;
 mod sessions;
@@ -41,6 +42,8 @@ pub fn run() {
       gateway::chat_close,
       sessions::sessions_snapshot,
       sessions::usage_history,
+      import::import_list,
+      import::import_sessions,
       sessions::session_force_idle,
       hermes::hermes_status,
       hermes::hermes_connect,
