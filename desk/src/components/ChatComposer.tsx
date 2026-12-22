@@ -4,6 +4,7 @@ import { applyCompletion, EFFORT_LEVELS, enterAction, historyStep, modelLabel, w
 import { isTauri, pickFiles } from "../lib/backend";
 import { attachScrollReveal } from "../lib/useScrollReveal";
 import { useAttachments } from "../lib/useAttachments";
+import MdBackdrop, { mdKey, renumberAfterDelete } from "./MdBackdrop";
 
 type Providers = { provider: string; providerName: string; models: string[] }[];
 type SlashItem = { text: string; display?: string; meta?: string; kind?: string | null };
@@ -219,7 +220,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
             rows={1}
             value={text}
             placeholder=""
-            onChange={(e) => { hist.current.index = -1; setHistIdx(-1); setText(e.target.value); }}
+            onChange={(e) => { hist.current.index = -1; setHistIdx(-1); setText(e.target.value); renumberAfterDelete(e, text); }}
             onPaste={onPaste}
             onKeyDown={(e) => {
               const h = historyStep({
@@ -236,9 +237,11 @@ export default function ChatComposer({ running, disabled, focused, model, effort
                 const done = applyCompletion(text, it, slash.replaceFrom).trimEnd() === text.trimEnd();
                 if ((e.key === "Tab" && !e.shiftKey) || (e.key === "Enter" && !e.shiftKey && !done)) { e.preventDefault(); accept(it); return; }
               }
+              if (mdKey(e, true)) return;
               if (enterAction({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }) === "send") { e.preventDefault(); send(); }
             }}
           />
+          <MdBackdrop text={text} target={ref} />
           </div>
           {histIdx >= 0 && <span className="chat-hist" title="위/아래 화살표로 이전 요청 이동, 아래로 끝까지 내리면 작성 중이던 글로 돌아갑니다" aria-live="polite">기록 {histIdx + 1}/{history.length}</span>}
           <button className="chat-model" ref={modelRef} aria-haspopup="menu" aria-expanded={menu !== "closed" && menu !== "effort"} disabled={disabled || running || !onListModels}
