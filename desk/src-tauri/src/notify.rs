@@ -44,6 +44,8 @@ fn clicked(app: &AppHandle, label: &str, session_id: &str) {
 fn toast(app: AppHandle, title: String, body: String, click: impl Fn() + Send + 'static) -> Result<(), String> {
     use tauri_winrt_notification::Toast;
     // the installer's shortcut registers the identifier as AppUserModelID; a debug build has no shortcut
+    // ponytail: on_activated only fires while the banner is up; a click in the notification center just removes the entry.
+    // Upgrade path: register a COM activator.
     let id = if cfg!(debug_assertions) { Toast::POWERSHELL_APP_ID } else { app.config().identifier.as_str() };
     Toast::new(id).title(&title).text1(&body).on_activated(move |_| { click(); Ok(()) }).show().map_err(|e| e.to_string())
 }
