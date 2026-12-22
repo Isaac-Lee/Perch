@@ -72,9 +72,9 @@ function ClarifyCard({ prompt, onClarify }: { prompt: Prompt; onClarify: (answer
               </button>
             ))}
           </div>
-          <div className="chat-prompt-actions">
+          <div className="chat-prompt-actions chat-prompt-nav">
             <button className="btn" disabled={sent} onClick={() => go(draft.index)}>돌아가기</button>
-            <button className="btn primary" disabled={sent || !ready} onClick={send}>확인</button>
+            <button className="btn primary chat-prompt-end" disabled={sent || !ready} onClick={send}>확인</button>
           </div>
         </>
       ) : (
@@ -101,11 +101,11 @@ function ClarifyCard({ prompt, onClarify }: { prompt: Prompt; onClarify: (answer
               onChange={(e) => set(typeAnswer(q, a, e.target.value))}
               onKeyDown={(e) => { if (isEnter(e)) { e.preventDefault(); advance(); } }}
             />
-            <button className="btn" disabled={sent} aria-pressed={a.skipped} onClick={() => set(toggleSkip(a))}>건너뛰기</button>
           </div>
-          <div className="chat-prompt-actions">
+          <div className="chat-prompt-actions chat-prompt-nav">
             {many && <button className="btn" disabled={sent || draft.index === 0} onClick={() => go(draft.index - 1)}>이전</button>}
             {many && <button className="btn" disabled={sent || draft.index === qs.length - 1} onClick={() => go(draft.index + 1)}>다음</button>}
+            <button className="btn chat-prompt-end" disabled={sent} aria-pressed={a.skipped} onClick={() => set(toggleSkip(a))}>건너뛰기</button>
             <button className="btn primary" disabled={sent || !ready} onClick={finish}>답변 완료</button>
           </div>
         </>
