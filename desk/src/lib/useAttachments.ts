@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { clipboardFiles, isTauri } from "./backend";
-import { mergePaths } from "./composer";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { clipboardFiles, isTauri, readDroppedImage } from "./backend";
+import { dropPoint, imageMime, mergePaths, splitDropped } from "./composer";
 
 /** An image waiting to be sent: its gateway path, mime, and a preview URL (absent for an image already in the transcript). */
 export type Attachment = { path: string; mime: string; url?: string; kept?: boolean; key: string };
 const msg = (x: unknown) => String((x as { message?: string })?.message ?? x).split(/\r?\n/)[0];
 
-/** Attach flow shared by the composer and the bubble editor: upload through `onAttach`, count pending uploads, paste/pick helpers. */
-export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Promise<{ path: string; mime: string }>) {
+/** Attach flow shared by the composer and the bubble editor: upload through `onAttach`, count pending uploads, paste/pick helpers, and file drop onto `target` while `enabled`. */
+export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Promise<{ path: string; mime: string }>, target: React.RefObject<HTMLElement | null>, enabled: boolean) {
   const [atts, setAtts] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(0); // images still going to the gateway: sending now would leave them out
   const [files, setFiles] = useState<string[]>([]); // attached file paths: sent as text, never uploaded (#96)
@@ -21,7 +22,7 @@ export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Pr
   const remove = (a: Attachment) => { revoke([a]); setAtts((l) => l.filter((x) => x !== a)); };
   /** Replaces the list (revoking old previews); keep=true when the old entries were just handed on. */
   const reset = (next: Omit<Attachment, "key">[] = [], keep = false) => { if (!keep) revoke(live.current); gen.current++; setUploading(0); setFiles([]); setAtts(next.map((a) => ({ ...a, key: `k${seq.current++}` }))); setErr(null); };
-  const addFiles = (files: File[]) => files.forEach(async (f) => {
+  const addFiles = (files: File[]) => Promise.all(files.map(async (f) => {
     const g = gen.current;
     setUploading((n) => n + 1);
     try {
@@ -34,8 +35,42 @@ export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Pr
     } finally {
       if (g === gen.current) setUploading((n) => n - 1);
     }
-  });
+  }));
   const addPaths = (p: string[]) => setFiles((l) => mergePaths(l, p));
+  const onDrop = useRef<(paths: string[]) => void>(() => {});
+  onDrop.current = async (paths) => {
+    const { images, others } = splitDropped(paths);
+    addPaths(others);
+    if (!images.length) return;
+    const g = gen.current;
+    setUploading((n) => n + 1); // reading counts too: sending now would leave the images out
+    const read = await Promise.allSettled(images.map(async (p) => new File([new Uint8Array(await readDroppedImage(p))], p.split(/[\\/]/).pop()!, { type: imageMime(p) })));
+    if (g !== gen.current) return;
+    const done = addFiles(read.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])));
+    setUploading((n) => n - 1);
+    await done;
+    const failed = read.find((r) => r.status === "rejected");
+    if (failed && g === gen.current) setErr(msg(failed.reason)); // after the uploads: each success clears the error
+  };
+  const [dropping, setDropping] = useState(false);
+  // every mounted target gets the webview-wide event and hit-tests for itself
+  useEffect(() => {
+    if (!isTauri || !enabled) return;
+    let dead = false, hasFiles = false, over = false;
+    let unlisten: (() => void) | undefined;
+    const show = (v: boolean) => { if (v !== over) { over = v; setDropping(v); } };
+    getCurrentWebview().onDragDropEvent(({ payload: e }) => {
+      if (dead) return;
+      if (e.type === "leave") return show(false);
+      if (e.type === "enter") hasFiles = e.paths.length > 0;
+      const { x, y } = dropPoint(e.position, /Mac/.test(navigator.platform), window.devicePixelRatio);
+      const hit = !!target.current?.contains(document.elementFromPoint(x, y));
+      if (e.type !== "drop") return show(hit && hasFiles);
+      show(false);
+      if (hit) onDrop.current(e.paths);
+    }).then((u) => { if (dead) u(); else unlisten = u; }, console.error);
+    return () => { dead = true; unlisten?.(); setDropping(false); };
+  }, [enabled, target]);
   const onPaste = (e: React.ClipboardEvent) => {
     const items = Array.from(e.clipboardData.items).filter((i) => i.kind === "file");
     const imgs = items.filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
@@ -52,5 +87,5 @@ export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Pr
     addFiles(Array.from(e.target.files ?? []));
     e.target.value = ""; // the same file can be chosen twice
   };
-  return { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, addFiles, onPaste, onPick };
+  return { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, addFiles, onPaste, onPick, dropping };
 }
