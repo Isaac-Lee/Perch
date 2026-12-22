@@ -116,6 +116,9 @@
 .chat-prompt-nav { flex-wrap: nowrap; }
 .chat-prompt-nav .btn { white-space: nowrap; }
 .chat-prompt-nav .chat-prompt-end { margin-left: auto; }
+.chat-prompt-nav .btn.primary { font-weight: 600; }
+.chat-prompt-nav .btn.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--surface-1); }
+.chat-prompt-nav .btn.primary:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 85%, var(--text)); color: var(--surface-1); }
 .chat-prompt-options { display: flex; flex-direction: column; gap: 4px; }
 .chat-prompt-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 6px 10px; text-align: left; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; cursor: pointer; }
 .chat-prompt-option:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-2); }
