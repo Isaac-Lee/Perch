@@ -19,7 +19,7 @@ Perch는 여러 코딩 에이전트(Hermes, OpenCode)를 분할 터미널로 띄
 | `desk/src/lib/markdown.tsx` | 채팅용 마크다운 렌더러 | 테스트 통과 |
 | `desk/src-tauri/hook/` | `perch-hook`: Hermes 셸 훅이 부르는 작은 바이너리. 상태 파일을 쓴다 | `hook/tests/hook.rs` |
 | `desk/scripts/build-hook.mjs` | 훅을 빌드해 Tauri 사이드카 위치로 복사 (`npm run hook`) | `tauri dev`/`build`가 자동 실행 |
-| `.github/workflows/build.yml` | Windows 설치 파일과 macOS(Apple Silicon) dmg를 만든다. PR과 수동 실행은 결과물만 남기고, `v*` 태그는 릴리스로 바로 게시한다 | PR #1에서 두 OS 모두 통과 |
+| `.github/workflows/build.yml` | PR은 Windows 설치 파일만 만들고, 수동 실행은 macOS(Apple Silicon) dmg도 만든다. `v*` 태그는 Windows 설치 파일을 릴리스로 바로 게시하고, 태그에서 수동 실행하면 그 릴리스에 dmg를 붙인다 | PR #1에서 두 OS 모두 통과 |
 | `docs/ADAPTERS.md` | 다른 에이전트를 붙일 때의 계약과 손댈 곳 | OpenCode는 하지 않음 |
 | `docs/superpowers/specs/2026-11-17-perch-design.md` | 설계 문서. 성능 기준은 9절 10번 | 메모리 기준 500MB로 변경됨 |
 | `docs/superpowers/plans/` | 단계별 계획. 2단계(`phase2-tauri-pty`), 3단계(`phase3-hermes`: 확인된 Hermes 사실 포함) | 2·3단계 완료 |

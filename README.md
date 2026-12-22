@@ -17,7 +17,7 @@ Perch는 CLI 코딩 에이전트(Hermes, OpenCode, Oh My Pi)를 여러 개 띄�
 | OS | 파일 | 참고 |
 |---|---|---|
 | Windows 10/11 (x64) | `Perch_<버전>_x64-setup.exe` | 관리자 권한 없이 사용자별로 설치한다. WebView2 오프라인 설치본이 들어 있어 인터넷 없이 설치된다 |
-| macOS (Apple Silicon) | `Perch_<버전>_aarch64.dmg` | Intel 맥용은 아직 없다 |
+| macOS (Apple Silicon) | `Perch_<버전>_aarch64.dmg` | Intel 맥용은 아직 없다. 요청이 있을 때만 빌드해서 dmg가 없는 릴리스가 있다. 그때는 [Releases](https://github.com/Isaac-Lee/Perch/releases)에서 dmg가 있는 가장 최신 버전을 받는다 |
 
 설치 파일에는 코드 서명이 없다.
 - Windows: SmartScreen 경고가 나오면 "추가 정보 → 실행"을 누른다.
@@ -100,7 +100,7 @@ npm run lint
 npm run tauri build  # 설치 파일
 ```
 
-Node 22.12 이상이 필요하다 (CI는 24). 앱 창과 빌드에는 Rust와 OS별 빌드 도구(Windows: VS Build Tools C++, macOS: Xcode Command Line Tools)가 필요하다. PR을 열면 GitHub Actions가 Windows와 macOS 설치 파일을 빌드한다.
+Node 22.12 이상이 필요하다 (CI는 24). 앱 창과 빌드에는 Rust와 OS별 빌드 도구(Windows: VS Build Tools C++, macOS: Xcode Command Line Tools)가 필요하다. PR을 열면 GitHub Actions가 Windows 설치 파일을 빌드한다. macOS 설치 파일은 요청할 때만 수동 실행으로 만든다.
 
 ### 지켜야 할 것
 
