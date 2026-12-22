@@ -4,6 +4,8 @@ export type { GatewayEvent } from "./gatewayTypes";
 export interface Rpc {
   handleLine(line: string): void;
   request<T = unknown>(method: string, params?: object): Promise<T>;
+  /** Response frame for a server->client request (nothing comes back). */
+  reply(id: string, result: object): Promise<void>;
   onEvent(cb: (ev: GatewayEvent) => void): () => void;
   onClosed(cb: (reason: string) => void): () => void;
 }
@@ -32,6 +34,8 @@ export function createRpc(send: (line: string) => void | Promise<void>): Rpc {
         pending.clear();
         closeCbs.forEach((cb) => cb(reason));
       } else if (m.method === "event" && m.params) evCbs.forEach((cb) => cb(m.params));
+      // the only server->client request Perch answers; it travels as an event so callers have one path
+      else if (typeof m.id === "string" && m.method === "clarify") evCbs.forEach((cb) => cb({ type: "clarify.request", session_id: m.params?.session_id, payload: { ...m.params, request_id: m.id } }));
       else if (typeof m.id === "number" && pending.has(m.id)) {
         const p = pending.get(m.id)!;
         pending.delete(m.id);
@@ -45,6 +49,7 @@ export function createRpc(send: (line: string) => void | Promise<void>): Rpc {
         Promise.resolve(send(JSON.stringify({ jsonrpc: "2.0", id, method, params }))).catch((e) => { pending.delete(id); fail(e instanceof Error ? e : new Error(String(e))); });
       });
     },
+    async reply(id, result) { await send(JSON.stringify({ jsonrpc: "2.0", id, result })); },
     onEvent(cb) { evCbs.add(cb); return () => { evCbs.delete(cb); }; },
     onClosed(cb) { closeCbs.add(cb); return () => { closeCbs.delete(cb); }; },
   };

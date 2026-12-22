@@ -117,11 +117,30 @@ describe("chatReducer", () => {
 
   it("clarify: single question, one-question batch, several questions", () => {
     const one = chatReducer(initialChat, ev("clarify.request", { prompt_id: "c1", execution_generation: 1, question: "Which?", choices: ["a", "b"] }));
-    expect(one.prompts[0]).toMatchObject({ kind: "clarify", question: "Which?", choices: ["a", "b"] });
+    expect(one.prompts[0]).toMatchObject({ kind: "clarify", questions: [{ qid: "c1", question: "Which?", choices: ["a", "b"], multiSelect: false }] });
     const batch = chatReducer(initialChat, ev("clarify.request", { prompt_id: "c2", execution_generation: 1, questions: [{ qid: "q", question: "Pick", choices: ["x"], multi_select: true }] }));
-    expect(batch.prompts[0]).toMatchObject({ question: "Pick", choices: ["x"], multiSelect: true });
+    expect(batch.prompts[0]).toMatchObject({ questions: [{ qid: "q", question: "Pick", choices: ["x"], multiSelect: true }] });
     const many = chatReducer(initialChat, ev("clarify.request", { prompt_id: "c3", execution_generation: 1, questions: [{ qid: "1", question: "A?" }, { qid: "2", question: "B?" }] }));
-    expect(many.prompts[0]).toMatchObject({ questions: ["A?", "B?"], choices: [] });
+    expect(many.prompts[0]).toMatchObject({ questions: [{ qid: "1", question: "A?" }, { qid: "2", question: "B?" }] });
+  });
+
+  const srq = { session_id: "a", questions: [{ qid: "1", question: "A?", choices: ["x", 2] }, { qid: "2", question: " " }, { qid: "3", question: "C?", multi_select: true }] };
+  const batched = [{ qid: "1", question: "A?", choices: ["x"], multiSelect: false }, { qid: "3", question: "C?", choices: [], multiSelect: true }];
+
+  it("clarify server request, closed by request.cancel; only a timeout leaves a line", () => {
+    const s = chatReducer(initialChat, ev("clarify.request", { ...srq, request_id: "srq-1" }));
+    expect(s.prompts).toEqual([{ kind: "clarify", promptId: "srq-1", executionGeneration: 0, choices: [], viaRequest: true, questions: batched }]);
+    const done = chatReducer(s, ev("request.cancel", { id: "srq-1", method: "clarify", reason: "resolved" }));
+    expect(done).toMatchObject({ prompts: [], items: [] });
+    const late = chatReducer(s, ev("request.cancel", { id: "srq-1", method: "clarify", reason: "timeout" }));
+    expect(late.prompts).toEqual([]);
+    expect(late.items).toEqual([expect.objectContaining({ kind: "system", text: "답변 시간이 지나 질문이 닫혔습니다" })]);
+    expect(chatReducer(done, ev("request.cancel", { id: "srq-1", reason: "timeout" }))).toBe(done);
+  });
+
+  it("snapshot restores open clarify requests", () => {
+    const s = chatReducer(initialChat, { t: "snapshot", snap: { session_id: "a", open_requests: [{ id: "srq-2", method: "clarify", params: srq }, { id: "srq-3", method: "other", params: srq }] } });
+    expect(s.prompts).toEqual([expect.objectContaining({ promptId: "srq-2", viaRequest: true, questions: batched })]);
   });
 
   it("snapshot restores prompts with their own generation; promptDone removes", () => {

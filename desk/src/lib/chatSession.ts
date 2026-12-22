@@ -2,7 +2,8 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { chatClose, chatConnect, chatSend, paneCreate, paneSetSession, readImage, sessionForceIdle } from "./backend";
 import { BLOCKED_SLASH, imageExt, isSlashCommand, parseModelArg, parseSlash, toBase64 } from "./composer";
 import { FOCUS_PANE_EVENT, setPrefill, takePrefill } from "./forkPrefill";
-import { createRpc, type Rpc, type RpcError } from "./gateway";
+import { createRpc, RpcError, type Rpc } from "./gateway";
+import { dropDraft, eventAnswer, type Answers, type ClarifyQuestion } from "./clarify";
 import { splitImageRefs, userText } from "./hermesFrames";
 import { activityOf } from "./orbState";
 import type { GatewayEvent, SessionSnapshot } from "./gatewayTypes";
@@ -25,9 +26,11 @@ export type ChatItem =
   | { kind: "system"; id: string; text: string };
 export interface ChatPrompt {
   kind: "approval" | "clarify"; promptId: string; executionGeneration: number; choices: string[];
-  command?: string; description?: string; question?: string; multiSelect?: boolean;
-  /** clarify batch with several questions: shown as text, answered with one free-text reply */
-  questions?: string[];
+  command?: string; description?: string;
+  /** clarify only: always at least one */
+  questions?: ClarifyQuestion[];
+  /** clarify only: came as a server request, answered with a response frame (no execution generation) */
+  viaRequest?: boolean;
 }
 /** One child of a delegate_task call, fed by subagent.* frames (they keep coming after the parent turn ended). */
 export interface SubagentLive {
@@ -161,17 +164,19 @@ export function newUserRow(items: ChatItem[], before: Set<number>, text: string)
 }
 
 // Event payloads and session.resume snapshot rows share one shape (CanonicalPendingPrompt).
+// A clarify server request (request_id set by gateway.ts) has no prompt_id or execution_generation.
 export function toPrompt(p: any, kind: string): ChatPrompt | null {
-  if (!p || typeof p !== "object" || !str(p.prompt_id) || typeof p.execution_generation !== "number") return null;
-  if (kind !== "approval" && kind !== "clarify") return null;
-  const choices: string[] = Array.isArray(p.choices) ? p.choices.filter((c: unknown) => typeof c === "string") : [];
-  const out: ChatPrompt = { kind, promptId: p.prompt_id, executionGeneration: p.execution_generation, choices };
-  if (kind === "approval") return { ...out, command: str(p.command), description: str(p.description) };
-  const qs: any[] = (Array.isArray(p.questions) ? p.questions : []).filter((q: any) => str(q?.question).trim());
-  if (qs.length === 1) return { ...out, question: qs[0].question.trim(), choices: Array.isArray(qs[0].choices) ? qs[0].choices.filter((c: unknown) => typeof c === "string") : [], multiSelect: qs[0].multi_select === true };
-  if (qs.length > 1) return { ...out, questions: qs.map((q) => q.question.trim()) };
-  const question = str(p.question).trim();
-  return question ? { ...out, question, multiSelect: p.multi_select === true } : null;
+  if (!p || typeof p !== "object" || (kind !== "approval" && kind !== "clarify")) return null;
+  const requestId = kind === "clarify" ? str(p.request_id) : "";
+  const promptId = requestId || str(p.prompt_id);
+  if (!promptId || (!requestId && typeof p.execution_generation !== "number")) return null;
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((c) => typeof c === "string") : []);
+  const out: ChatPrompt = { kind, promptId, executionGeneration: requestId ? 0 : p.execution_generation, choices: [], ...(requestId ? { viaRequest: true } : {}) };
+  if (kind === "approval") return { ...out, choices: strings(p.choices), command: str(p.command), description: str(p.description) };
+  const batch: any[] = (Array.isArray(p.questions) ? p.questions : []).filter((q: any) => str(q?.question).trim());
+  const rows = batch.length ? batch : str(p.question).trim() ? [p] : [];
+  const questions = rows.map((q, i) => ({ qid: str(q.qid) || (rows.length === 1 ? promptId : String(i)), question: q.question.trim(), choices: strings(q.choices), multiSelect: q.multi_select === true }));
+  return questions.length ? { ...out, questions } : null;
 }
 
 /** CanonicalPendingAdmission rows that still wait: queued, or being handed to the running turn (steering). */
@@ -222,6 +227,11 @@ export function annotateRows(items: ChatItem[], rows: unknown): ChatItem[] | nul
   return out;
 }
 
+const snapshotPrompts = (snap: any): ChatPrompt[] => [
+  ...(Array.isArray(snap.prompts) ? snap.prompts : []).map((p: any) => toPrompt(p, p?.kind)),
+  ...(Array.isArray(snap.open_requests) ? snap.open_requests : []).map((r: any) => (r?.method === "clarify" ? toPrompt({ ...r.params, request_id: r.id }, "clarify") : null)),
+].filter((p): p is ChatPrompt => !!p);
+
 export function chatReducer(s: ChatState, a: ChatAction): ChatState {
   switch (a.t) {
     case "conn": return { ...s, conn: a.conn, error: a.error };
@@ -235,7 +245,7 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       ...s, todos: toTodos(a.snap.todo_state?.todos), todoRev: typeof a.snap.todo_state?.revision === "number" ? a.snap.todo_state.revision : 0, conn: "ready", error: undefined, sessionId: a.snap.session_id ?? null,
       executionGeneration: typeof a.snap.execution_generation === "number" ? a.snap.execution_generation : s.executionGeneration,
       revision: typeof a.snap.revision === "number" ? a.snap.revision : 0,
-      sentAt: null, cleared: false, rowIds: Array.isArray(a.snap.display_messages), running: !!a.snap.running, turnStart: a.snap.running ? s.turnStart ?? a.at ?? null : null, model: a.snap.info?.model || s.model, effort: str(a.snap.info?.reasoning_effort) || s.effort, items: [...transcriptToItems(a.snap.display_messages ?? a.snap.messages ?? [], Array.isArray(a.snap.display_messages)), ...(a.keepLocal ? s.items.filter((i) => i.kind === "error" || i.kind === "system").map((i) => ({ ...i, id: `k${i.id}` })) /* re-keyed: a later local row's e<n>/s<n> must not collide */ : []), ...s.items.filter((i) => i.kind === "background" && i.status === "running")], prompts: (Array.isArray(a.snap.prompts) ? a.snap.prompts : []).map((p: any) => toPrompt(p, p?.kind)).filter((p: ChatPrompt | null): p is ChatPrompt => !!p), queued: pendingToQueued(a.snap.pending),
+      sentAt: null, cleared: false, rowIds: Array.isArray(a.snap.display_messages), running: !!a.snap.running, turnStart: a.snap.running ? s.turnStart ?? a.at ?? null : null, model: a.snap.info?.model || s.model, effort: str(a.snap.info?.reasoning_effort) || s.effort, items: [...transcriptToItems(a.snap.display_messages ?? a.snap.messages ?? [], Array.isArray(a.snap.display_messages)), ...(a.keepLocal ? s.items.filter((i) => i.kind === "error" || i.kind === "system").map((i) => ({ ...i, id: `k${i.id}` })) /* re-keyed: a later local row's e<n>/s<n> must not collide */ : []), ...s.items.filter((i) => i.kind === "background" && i.status === "running")], prompts: snapshotPrompts(a.snap), queued: pendingToQueued(a.snap.pending),
       };
     }
     case "roster": { // delegate_task children outlive the turn and reconnects: only the gateway's subagent.list says which are gone
@@ -417,6 +427,10 @@ function onEvent(s: ChatState, ev: GatewayEvent, at?: number): ChatState {
     case "clarify.request": return addPrompt(s, toPrompt(p, "clarify"));
     case "approval.settled":
     case "clarify.settled": return dropPrompt(s, str(p.prompt_id));
+    case "request.cancel": { // a server request ended: answered, interrupted, or timed out
+      const n = dropPrompt(s, str(p.id));
+      return n !== s && p.reason === "timeout" ? { ...n, items: [...settle(n.items), { kind: "system", id: `s${n.items.length}`, text: "답변 시간이 지나 질문이 닫혔습니다" }] } : n;
+    }
     case "error": return { ...s, running: false, status: "", generating: "", items: [...settle(s.items), { kind: "error", id: `e${s.items.length}`, text: str(p.message) || str(p.text) || "오류가 발생했습니다" }] };
     default: return s;
   }
@@ -530,6 +544,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
   const rpcRef = useRef<Rpc | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const clarifyBatch = useRef(false); // this connection's gateway takes prompt.submit clarify_batch (older ones refuse the key)
   const resumeRef = useRef(resumeId); // first value only; the pane gaining a session id later must not reconnect
   const chain = useRef<Promise<unknown>>(Promise.resolve()); // serializes runs so StrictMode's double effect leaves one connection
   const autoUsed = useRef(0); // automatic reconnects since the last successful connection (max 1)
@@ -576,6 +591,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       await prev.catch(() => {});
       if (dead) return;
       rpcRef.current = rpc;
+      clarifyBatch.current = false;
       setRetrying(false);
       dispatch({ t: "conn", conn: "connecting" });
       try {
@@ -583,6 +599,8 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           if (dead || !forThisPane(ev.session_id, [stateRef.current.sessionId, resumeRef.current])) return;
           lastFrame.current = Date.now();
           dispatch({ t: "event", ev, at: lastFrame.current });
+          if (ev.type === "request.cancel") dropDraft(str(ev.payload?.id));
+          if (ev.type === "clarify.settled") dropDraft(str(ev.payload?.prompt_id));
           if (ev.type === "message.start") turnStarts.current++;
           // adopt row ids once the turn is saved (a queued next turn keeps running: resync leaves it). The gateway emits
           // message.complete before it clears `running`, so a resync that still sees it running asks again shortly.
@@ -607,6 +625,8 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
         ready.catch(() => {});
         await chatConnect(paneId, (line) => rpc.handleLine(line));
         await ready;
+        // not awaited: older gateways reject it, and the connection must not depend on it
+        rpc.request<{ capabilities?: unknown }>("runtime.describe", {}).then((r) => { if (!dead) clarifyBatch.current = Array.isArray(r?.capabilities) && r.capabilities.includes("clarify-batch-v1"); }, () => {});
         const rid = stateRef.current.sessionId ?? resumeRef.current;
         const snap = await (rid
           ? rpc.request<SessionSnapshot>("session.resume", { session_id: rid, display_projection: true })
@@ -678,7 +698,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       if (qid) { dispatch({ t: "unqueue", id: qid }); setDraft((x) => ({ text, n: x.n + 1 })); dispatch({ t: "localError", text: message }); } // queued: the turn still runs; give the text back
       else { setDraft((x) => ({ text, n: x.n + 1 })); dispatch({ t: "event", ev: { type: "error", payload: { message } } }); }
     };
-    return rpcRef.current?.request<{ admission_id?: string; status?: string }>("prompt.submit", { session_id: sid, text, submission_id: submissionId, ...(attachments?.length ? { attachments } : {}) }).then(
+    return rpcRef.current?.request<{ admission_id?: string; status?: string }>("prompt.submit", { session_id: sid, text, submission_id: submissionId, ...(attachments?.length ? { attachments } : {}), ...(clarifyBatch.current ? { clarify_batch: true } : {}) }).then(
       (r) => { const f = submitFailure(r); if (f) fail(f); else if (qid) dispatch({ t: "receipt", id: qid, admissionId: r?.admission_id, status: r?.status }); },
       (e) => fail(e instanceof Error ? e.message : String(e)));
   };
@@ -909,7 +929,16 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       }, 3000);
     },
     answerApproval(promptId: string, choice: string) { respond("approval.respond", promptId, { choice }); },
-    answerClarify(promptId: string, answer: string) { respond("clarify.respond", promptId, { answer }); },
+    answerClarify(promptId: string, answers: Answers) {
+      const pr = stateRef.current.prompts.find((x) => x.promptId === promptId), rpc = rpcRef.current;
+      if (!pr?.questions || !rpc) return;
+      const done = () => { dropDraft(promptId); dispatch({ t: "promptDone", promptId }); };
+      const sent = pr.viaRequest
+        ? rpc.reply(promptId, { answers, outcome: "submitted" })
+        : rpc.request("clarify.respond", { session_id: stateRef.current.sessionId, execution_generation: pr.executionGeneration, prompt_id: promptId, answer: eventAnswer(pr.questions, answers) });
+      // an RPC error (already_resolved) means the prompt is gone; a send failure keeps the draft for the card the reconnect brings back
+      sent.then(done, (e) => { if (e instanceof RpcError) done(); else dispatch({ t: "localError", text: "답을 보내지 못했습니다" }); });
+    },
     async attachImage(bytes: Uint8Array, mime: string): Promise<{ path: string; mime: string }> {
       const rpc = rpcRef.current, sid = stateRef.current.sessionId;
       if (!rpc || !sid) throw new Error("연결되지 않았습니다");
