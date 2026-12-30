@@ -34,7 +34,7 @@ export interface ChatPrompt {
 }
 /** One child of a delegate_task call, fed by subagent.* frames (they keep coming after the parent turn ended). */
 export interface SubagentLive {
-  id: string; delegationId?: string; /** id of the parent SUBAGENT; absent for children of the session itself */ parentId?: string; /** 0 = direct child of the session */ depth: number; index: number; count: number; goal: string; model: string; status: "starting" | "running" | "done" | "failed";
+  id: string; /** its own Hermes session (child_session_id) */ sessionId?: string; delegationId?: string; /** id of the parent SUBAGENT; absent for children of the session itself */ parentId?: string; /** 0 = direct child of the session */ depth: number; index: number; count: number; goal: string; model: string; status: "starting" | "running" | "done" | "failed";
   tool: string; toolPreview: string; toolCount: number; /** `at` of the first frame seen (ms epoch), null when the dispatcher passed none */ startAt: number | null;
   durationSec?: number; summary?: string; tokens?: { in: number; out: number }; outputTail?: { tool: string; preview: string; isError: boolean }[];
 }
@@ -74,12 +74,17 @@ export type ChatAction =
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-function callContext(args: unknown): string {
+export function callContext(args: unknown): string {
   try {
     const o = JSON.parse(str(args));
     const v = typeof o?.command === "string" ? o.command : Object.values(o ?? {}).find((x) => typeof x === "string");
     return typeof v === "string" ? v.slice(0, 120) : "";
   } catch { return ""; }
+}
+
+/** Arguments of a stored tool call (JSON text) as an object, or nothing. */
+export function callArgs(call: any): { args?: Record<string, unknown> } {
+  try { const o = JSON.parse(str(call?.function?.arguments)); return isObj(o) ? { args: o } : {}; } catch { return {}; }
 }
 
 /** Gateway todo rows -> the sidebar's Todo shape; cancelled rows are dropped. */
@@ -95,7 +100,7 @@ const withTodos = (s: ChatState, p: any): ChatState => {
   return Array.isArray(p.todos) && rev >= s.todoRev ? { ...s, todos: toTodos(p.todos), todoRev: rev } : s;
 };
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const labelsOf = (v: unknown) => { const l = (Array.isArray(v) ? v : []).map((x) => str((x as any)?.text)).filter(Boolean); return l.length ? { labels: l } : {}; };
 /** Optional tool fields shared by tool.start / tool.complete payloads; absent ones stay absent so a patch never erases earlier data. */
 const toolExtra = (p: any) => ({
@@ -134,7 +139,7 @@ export function transcriptToItems(messages: any[], projected = false): ChatItem[
       out.push({
         kind: "tool", id, name: str(m.tool_name) || str(m.name), context: str(m.context) || callContext(call?.function?.arguments),
         status: "done", ...(typeof m.content === "string" ? { result: m.content } : {}),
-        ...(isObj(m.args) ? { args: m.args } : {}), ...labelsOf(m.labels),
+        ...(isObj(m.args) ? { args: m.args } : callArgs(call)), ...labelsOf(m.labels),
       });
     }
   }
@@ -315,6 +320,7 @@ function subagentEvent(s: ChatState, ev: GatewayEvent, at?: number): ChatState {
   const over = cur.status === "done" || cur.status === "failed";
   const n: SubagentLive = {
     ...cur, goal: str(p.goal) || cur.goal, model: str(p.model) || cur.model, toolCount: Math.max(cur.toolCount, num(p.tool_count)),
+    ...(str(p.child_session_id) ? { sessionId: p.child_session_id } : {}),
     ...(str(p.delegation_id) ? { delegationId: p.delegation_id } : {}),
     ...(!cur.parentId && str(p.parent_id) ? { parentId: p.parent_id } : {}),
     depth: cur.depth || num(p.depth),

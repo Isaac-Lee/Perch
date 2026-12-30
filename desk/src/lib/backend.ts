@@ -2,6 +2,7 @@ import { invoke, Channel } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AgentKind, PaneView } from "./types";
+import type { ChildInfo, TranscriptPage } from "./subagentTranscript";
 export type { PaneView } from "./types";
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -64,6 +65,11 @@ export const hermesConnect = () => invoke<HermesStatus>("hermes_connect");
 export const hermesDisconnect = () => invoke<HermesStatus>("hermes_disconnect");
 export const hermesGatewayStop = () => invoke<void>("hermes_gateway_stop");
 export const usageHistory = () => invoke<SessionInfo[]>("usage_history");
+/** Messages of a subagent stored after row `after`; `id` is its session id or subagent id. Browser: sample rows. */
+export const subagentTranscript = async (id: string, after: number): Promise<TranscriptPage> =>
+  isTauri ? invoke<TranscriptPage>("subagent_transcript", { id, after }) : (await import("../mock/transcript")).mockTranscript(id, after);
+/** Every subagent a conversation ever started, any depth, oldest first. */
+export const subagentChildren = (parent: string) => invoke<ChildInfo[]>("subagent_children", { parent });
 export type ImportCandidate = { agent: AgentKind; sessionId: string; title: string | null; prompt: string; cwd: string; repoRoot: string | null; branch: string | null; lastUsed: number };
 export const importList = () => invoke<ImportCandidate[]>("import_list");
 export const importSessions = (sessions: { agent: AgentKind; sessionId: string }[]) => invoke<void>("import_sessions", { sessions });
