@@ -10,14 +10,20 @@ export interface TranscriptRow {
 export interface TranscriptPage { rows: TranscriptRow[]; last: number; more: boolean }
 export interface ChildInfo {
   id: string; sessionId: string; parentId: string | null; depth: number; goal: string; model: string; startedAt: number; endedAt: number | null; running: boolean;
-  toolCount: number; input: number; output: number;
+  toolCount: number; input: number; output: number; error: string | null;
 }
 
-/** Appends new rows; a copy of a message already held is dropped, so the original text stays where it was said. */
+/** Appends new rows. A copy of a message already held is dropped, so the text stays where it was said; only a longer tool result
+ *  replaces the held one, because Hermes shortens old results in place and keeps the full text in a later copy. */
 export function addRows(held: TranscriptRow[], rows: TranscriptRow[]): TranscriptRow[] {
-  const seen = new Set(held.map((r) => r.uid));
-  const fresh = rows.filter((r) => { if (!r.uid) return true; if (seen.has(r.uid)) return false; seen.add(r.uid); return true; });
-  return fresh.length ? [...held, ...fresh] : held;
+  let changed = false;
+  const out = [...held], at = new Map(held.map((r, i) => [r.uid, i]));
+  for (const r of rows) {
+    const i = r.uid ? at.get(r.uid) : undefined;
+    if (i === undefined) { if (r.uid) at.set(r.uid, out.length); out.push(r); changed = true; }
+    else if (r.role === "tool" && r.content.length > out[i].content.length) { out[i] = r; changed = true; }
+  }
+  return changed ? out : held;
 }
 
 /** Chat items of a child's rows. While it runs, calls of its latest reply that have no result yet show as running tools. */
@@ -28,7 +34,7 @@ export function subagentItems(rows: TranscriptRow[], live: boolean): ChatItem[] 
   const done = new Set(rows.slice(at + 1).map((r) => r.tool_call_id));
   for (const c of rows[at].tool_calls) {
     if (!c || done.has(c.id) || (c.call_id && done.has(c.call_id))) continue;
-    items.push({ kind: "tool", id: `p${c.id}`, name: String(c.function?.name ?? ""), context: callContext(c.function?.arguments), status: "running", ...callArgs(c) });
+    items.push({ kind: "tool", id: `h${items.length}` /* the id its row gets once the result is stored, so an opened row stays open */, name: String(c.function?.name ?? ""), context: callContext(c.function?.arguments), status: "running", ...callArgs(c) });
   }
   return items;
 }
@@ -62,7 +68,7 @@ export function useTranscript(id: string, live: boolean) {
 
 export const childToLive = (c: ChildInfo, index: number, all: ChildInfo[]): SubagentLive => ({
   id: c.id, sessionId: c.sessionId, ...(c.parentId ? { parentId: c.parentId } : {}), depth: c.depth, index, count: all.length, goal: c.goal, model: c.model,
-  status: c.running ? "running" : "done", tool: "", toolPreview: "", toolCount: c.toolCount, startAt: c.startedAt * 1000,
+  status: c.running ? "running" : c.error != null ? "failed" : "done", ...(c.error ? { summary: c.error } : {}), tool: "", toolPreview: "", toolCount: c.toolCount, startAt: c.startedAt * 1000,
   ...(c.endedAt != null ? { durationSec: Math.max(0, c.endedAt - c.startedAt) } : {}), tokens: { in: c.input, out: c.output },
 });
 

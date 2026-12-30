@@ -38,9 +38,9 @@ export default function SubagentTranscript({ a, now, onBack }: { a: SubagentLive
         <div className="chat-col">
           {items.map((i) => <ChatMessage key={i.id} item={i} />)}
           {!loaded && !error && <div className="chat-status">불러오는 중…</div>}
-          {error && !(live && !rows.length) && <div className="chat-status">대화를 불러오지 못했습니다: {error} <button className="btn" onClick={retry}>다시 시도</button></div>}
+          {error && <div className="chat-status">대화를 불러오지 못했습니다: {error} <button className="btn" onClick={retry}>다시 시도</button></div>}
           {empty && !live && !error && <div className="chat-status">저장된 대화가 없습니다</div>}
-          {empty && (!live || a.summary || a.outputTail) && <SubagentDetail a={a} />}
+          {(a.status === "failed" || (empty && (!live || a.summary || a.outputTail))) && <SubagentDetail a={a} />}
           {live && <div className="chat-live" role="status">
             <ThinkingOrb state={act.orb} size={20} theme={light ? "light" : "dark"} />
             <span className="chat-live-label">{[act.label, a.tool, a.toolPreview].filter(Boolean).join(" · ")}</span>

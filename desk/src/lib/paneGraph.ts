@@ -50,7 +50,9 @@ export function paneGraphData(chat: PaneGraphData | undefined, session: Session 
     subagents: add((session?.subagents ?? []).map((a, index): SubagentLive => {
       const hook: SubagentLive = { id: a.id, index, count: n, goal: a.goal, model: "", status: "running", tool: a.tool ?? "", toolPreview: "", toolCount: 0, depth: 0, startAt: a.start * 1000 };
       const p = past.find((x) => sameSub(x, hook));
-      return p ? { ...p, status: "running", tool: hook.tool } : hook;
+      if (!p) return hook;
+      // the stop hook comes only after the whole batch, so a stored end wins; a queued child has no stored goal yet
+      return { ...p, goal: p.goal || hook.goal, ...(p.durationSec == null ? { status: "running", tool: hook.tool } : {}) };
     })),
     background: kids.map((k) => ({ taskId: k.sessionId, sessionId: k.sessionId, tool: k.tool, text: sessionTitle(k), status: WORKING.includes(k.state) ? "running" : "done", startedAt: (k.turnStart ?? k.since) * 1000, durationS: k.lastTurn ?? undefined })),
   };

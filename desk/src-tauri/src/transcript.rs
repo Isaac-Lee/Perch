@@ -3,6 +3,7 @@
 use rusqlite::{params_from_iter, Connection, OpenFlags, Row as SqlRow};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ const SILENT_S: f64 = 1800.0;
 /// One stored message, keyed as `transcriptToItems` (chatSession.ts) reads raw rows.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Message {
-    /// Same for every copy compaction made of one message; the first row holds the original text.
+    /// Same for every copy Hermes made of one message; addRows (subagentTranscript.ts) picks the one to show.
     pub uid: Option<String>,
     pub role: String,
     pub content: String,
@@ -51,6 +52,8 @@ pub struct Child {
     pub tool_count: u64,
     pub input: u64,
     pub output: u64,
+    /// Why it failed; None when it did not, or when Hermes kept no result for it.
+    pub error: Option<String>,
 }
 
 fn open(db: &Path) -> Result<Connection, String> {
@@ -90,7 +93,7 @@ pub fn page_from(db: &Path, key: &str, after: i64) -> Result<Page, String> {
         .and_then(|mut q| q.query_map([key], |r| r.get(0))?.collect())
         .map_err(err)?;
     if ids.is_empty() {
-        return Err("이 서브에이전트의 대화 기록을 찾지 못했습니다".into());
+        return Ok(Page { rows: vec![], last: after, more: false }); // a child that just started may not be stored yet
     }
     let marks = vec!["?"; ids.len()].join(",");
     // SELECT *: older databases lack some of the columns, which then read as None
@@ -102,7 +105,9 @@ pub fn page_from(db: &Path, key: &str, after: i64) -> Result<Page, String> {
             let uid = text(r, "message_uid");
             let flag = |col: &str| r.get::<_, Option<i64>>(col).ok().flatten();
             // without a uid a replaced copy cannot be told apart, so only rows still shown count
-            let gone = uid.is_none() && flag("active") == Some(0) && flag("compacted") != Some(1);
+            let replaced = uid.is_none() && flag("active") == Some(0) && flag("compacted") != Some(1);
+            // the summary compaction writes for the model; nobody said it, and the messages it stands for are still stored
+            let gone = replaced || flag("_compressed_summary") == Some(1);
             let m = Message {
                 uid,
                 role: text(r, "role").unwrap_or_default(),
@@ -161,6 +166,7 @@ pub fn children_from(db: &Path, parent: &str, now_s: f64) -> Result<Vec<Child>, 
                 tool_count: num(7).unwrap_or(0.0) as u64,
                 input: num(8).unwrap_or(0.0) as u64,
                 output: num(9).unwrap_or(0.0) as u64,
+                error: None,
             })
         })
         .and_then(|rows| rows.collect::<Result<Vec<Child>, _>>())
@@ -176,12 +182,28 @@ pub fn children_from(db: &Path, parent: &str, now_s: f64) -> Result<Vec<Child>, 
             None => out.push(r),
         }
     }
-    for c in &mut out {
-        if c.parent_id.as_ref() == Some(&c.id) {
-            c.parent_id = None;
+    for k in &mut out {
+        if k.parent_id.as_ref() == Some(&k.id) {
+            k.parent_id = None;
         }
     }
+    let errors = errors_of(&c).unwrap_or_default(); // older databases have no such table
+    for k in out.iter_mut().filter(|k| !k.running) {
+        k.error = errors.get(&k.id).cloned().flatten();
+    }
     Ok(out)
+}
+
+/// Failure reason (None: completed) per subagent id, from the results Hermes keeps of background delegations. The latest result counts.
+fn errors_of(c: &Connection) -> rusqlite::Result<HashMap<String, Option<String>>> {
+    c.prepare(
+        "SELECT json_extract(r.value, '$.subagent_id'), json_extract(r.value, '$.status') = 'completed', \
+           COALESCE(json_extract(r.value, '$.error'), json_extract(r.value, '$.failure_reason'), json_extract(r.value, '$.status'), '') \
+         FROM async_delegations d, json_each(CASE WHEN json_valid(d.result_json) THEN d.result_json ELSE '{}' END, '$.results') r \
+         WHERE json_extract(r.value, '$.subagent_id') IS NOT NULL ORDER BY d.dispatched_at",
+    )?
+    .query_map([], |r| Ok((r.get(0)?, if r.get::<_, Option<bool>>(1)?.unwrap_or(false) { None } else { Some(r.get(2)?) })))?
+    .collect()
 }
 
 #[tauri::command]
@@ -231,7 +253,8 @@ mod tests {
         assert_eq!(page_from(&p, "c1", 2).unwrap().rows.len(), 1);
         let end = page_from(&p, "c1", 5).unwrap();
         assert_eq!((end.rows.len(), end.last), (0, 5));
-        assert!(page_from(&p, "nope", 0).is_err());
+        let none = page_from(&p, "nope", 7).unwrap();
+        assert_eq!((none.rows.len(), none.last), (0, 7));
         assert!(page_from(&p.with_file_name("none.db"), "c1", 0).is_err());
     }
 
@@ -246,6 +269,30 @@ mod tests {
         let kids = children_from(&p, "p", 2100.0).unwrap();
         let c = kids.iter().find(|c| c.id == "sa-0-a").unwrap();
         assert_eq!((kids.len(), c.session_id.as_str(), c.goal.as_str(), c.tool_count, c.parent_id.as_deref(), c.ended_at), (4, "c1b", "Do it", 5, None, Some(30.0)));
+    }
+
+    #[test]
+    fn compaction_summaries_are_left_out() {
+        let (_t, p) = db();
+        Connection::open(&p).unwrap().execute_batch(
+            "ALTER TABLE messages ADD COLUMN _compressed_summary INTEGER;
+             INSERT INTO messages (id, session_id, role, content, active, message_uid, _compressed_summary) VALUES (6,'c1','assistant','[CONTEXT COMPACTION]',1,'u5',1);",
+        ).unwrap();
+        let a = page_from(&p, "c1", 0).unwrap();
+        assert_eq!((a.rows.len(), a.last), (3, 6));
+    }
+
+    #[test]
+    fn a_failed_child_tells_why() {
+        let (_t, p) = db();
+        Connection::open(&p).unwrap().execute_batch(
+            "CREATE TABLE async_delegations (dispatched_at REAL, result_json TEXT);
+             INSERT INTO async_delegations VALUES (1, '{\"results\":[{\"subagent_id\":\"sa-0-a\",\"status\":\"failed\",\"error\":\"HTTP 400\"},{\"subagent_id\":\"sa-0-c\",\"status\":\"failed\"}]}'),
+               (2, '{\"results\":[{\"subagent_id\":\"sa-0-c\",\"status\":\"completed\"}]}'), (3, NULL), (4, 'broken');",
+        ).unwrap();
+        let kids = children_from(&p, "p", 2100.0).unwrap();
+        let errors: Vec<_> = kids.iter().map(|k| k.error.as_deref()).collect();
+        assert_eq!(errors, [Some("HTTP 400"), None, None, None]); // sa-0-c was continued and completed
     }
 
     #[test]

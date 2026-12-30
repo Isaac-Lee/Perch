@@ -14,6 +14,10 @@ describe("addRows", () => {
     expect(b.map((r) => r.content)).toEqual(["go", "full result", "x", "n", "n"]);
     expect(addRows(b, [row("3", "assistant", "x")])).toBe(b);
   });
+  it("shows the full result when Hermes shortened the first copy in place", () => {
+    const got = addRows(addRows([], [row("1", "tool", "[stub]"), row("2", "assistant", "x")]), [row("1", "tool", "full result"), row("1", "tool", "[stub]")]);
+    expect(got.map((r) => r.content)).toEqual(["full result", "x"]);
+  });
 });
 
 describe("subagentItems", () => {
@@ -29,6 +33,8 @@ describe("subagentItems", () => {
   it("adds unanswered calls as running tools only while live", () => {
     expect(subagentItems(rows, true).slice(4)).toMatchObject([{ kind: "tool", name: "read_file", status: "running", args: { path: "a" } }]);
     expect(subagentItems([...rows, row("4", "tool", "x", { tool_call_id: "t2", tool_name: "read_file" })], true).filter((i) => i.kind === "tool" && i.status === "running")).toEqual([]);
+    // the row keeps its id (React key) when the result arrives
+    expect(subagentItems(rows, true)[4].id).toBe(subagentItems([...rows, row("4", "tool", "x", { tool_call_id: "t2", tool_name: "read_file" })], true)[4].id);
   });
   it("hides rows Hermes marks hidden and unwraps a steer", () => {
     const items = subagentItems([row("1", "user", "[STILL IN PROGRESS]", { display_kind: "hidden" }), row("2", "user", "[OUT-OF-BAND USER MESSAGE — x]\nfaster\n[/OUT-OF-BAND USER MESSAGE]", { display_kind: "steer" })], false);
@@ -37,7 +43,7 @@ describe("subagentItems", () => {
 });
 
 describe("stored children in the graph", () => {
-  const child = (id: string, o: Partial<ChildInfo> = {}): ChildInfo => ({ id, sessionId: `s-${id}`, parentId: null, depth: 0, goal: `goal ${id}`, model: "m", startedAt: 100, endedAt: 130, running: false, toolCount: 2, input: 5, output: 1, ...o });
+  const child = (id: string, o: Partial<ChildInfo> = {}): ChildInfo => ({ id, sessionId: `s-${id}`, parentId: null, depth: 0, goal: `goal ${id}`, model: "m", startedAt: 100, endedAt: 130, running: false, toolCount: 2, input: 5, output: 1, error: null, ...o });
   const past = [child("a"), child("b", { parentId: "a", depth: 1, endedAt: null, running: true })].map(childToLive);
   const live = (id: string, o: Partial<SubagentLive> = {}): SubagentLive => ({ id, index: 0, count: 1, goal: "live", model: "", status: "failed", tool: "", toolPreview: "", toolCount: 0, depth: 0, startAt: null, ...o });
 
@@ -45,6 +51,7 @@ describe("stored children in the graph", () => {
     expect(past[0]).toMatchObject({ status: "done", durationSec: 30, startAt: 100_000, tokens: { in: 5, out: 1 } });
     expect(past[1]).toMatchObject({ status: "running", parentId: "a" });
     expect(past[1].durationSec).toBeUndefined();
+    expect([child("f", { error: "HTTP 400" })].map(childToLive)[0]).toMatchObject({ status: "failed", summary: "HTTP 400" });
   });
   it("adds only children the chat has not seen, and the chat's own status wins", () => {
     const d = paneGraphData({ subagents: [live("a")], background: [] }, undefined, [], past);
@@ -54,5 +61,10 @@ describe("stored children in the graph", () => {
     const session = { subagents: [{ id: "s-b", role: "", goal: "g", start: 1, tool: "terminal" }] } as unknown as Session;
     const d = paneGraphData(undefined, session, [], past);
     expect(d.subagents.map((x) => [x.id, x.tool, x.parentId])).toEqual([["a", "", undefined], ["b", "terminal", "a"]]);
+  });
+  it("trusts a stored end over a hook entry that is still there, and the hook's goal while none is stored", () => {
+    const session = { subagents: ["s-a", "s-q"].map((id) => ({ id, role: "", goal: "hook goal", start: 1, tool: "terminal" })) } as unknown as Session;
+    const d = paneGraphData(undefined, session, [], [past[0], ...[child("q", { goal: "", endedAt: null, running: true })].map(childToLive)]);
+    expect(d.subagents.map((x) => [x.id, x.status, x.goal])).toEqual([["a", "done", "goal a"], ["q", "running", "hook goal"]]);
   });
 });
