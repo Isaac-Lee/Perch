@@ -6,9 +6,10 @@ import { useIsLight } from "../lib/theme";
 import { activityOf, type Activity } from "../lib/orbState";
 import { fmtElapsed } from "../lib/format";
 import { paneIcon } from "../lib/paneIcon";
-import { graphRows, hideFinished, layoutGraph, runningCount, type GNode, type PaneGraphData } from "../lib/paneGraph";
+import { graphRows, hideFinished, layoutGraph, runningCount, sameSub, type GNode, type PaneGraphData } from "../lib/paneGraph";
 import { loadGraphShowDone, saveGraphShowDone } from "../lib/uiSettings";
-import { SubagentDetail } from "./SubagentBlock";
+import type { SubagentLive } from "../lib/chatSession";
+import SubagentTranscript from "./SubagentTranscript";
 
 type St = "starting" | "running" | "done" | "failed";
 
@@ -45,14 +46,14 @@ export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDo
   const running = runningCount(data);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (!running) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [running]);
-  const [pick, setPick] = useState<string | null>(null);
+  const [view, setView] = useState<SubagentLive | null>(null); // the child whose conversation replaces the graph
   const [w, setW] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = box.current; if (!el) return;
     const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [!view]); // eslint-disable-line react-hooks/exhaustive-deps -- the graph box is remounted when the conversation closes
   const [showDone, setShowDone] = useState(loadGraphShowDone);
   const shown = useMemo(() => (showDone ? { ...data, hidden: 0 } : hideFinished(data)), [data, showDone]);
   const finished = data.subagents.filter((a) => a.status === "done" || a.status === "failed").length + data.background.filter((b) => b.status !== "running").length;
@@ -63,9 +64,10 @@ export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDo
   const all = [...data.subagents.map((a) => a.status), ...data.background.map((b) => b.status)];
   const c = (s: string) => all.filter((x) => (s === "running" ? x === "running" || x === "starting" : x === s)).length;
   const head = [c("running") && `${c("running")} running`, c("done") && `${c("done")} done`, c("failed") && `${c("failed")} failed`].filter(Boolean).join(" · ");
-  const picked = data.subagents.find((a) => a.id === pick);
+  const viewed = view && (data.subagents.find((a) => sameSub(a, view)) ?? view);
   const { Icon } = paneIcon(pane.agent, pane.view), light = useIsLight();
   const el = useRef<HTMLElement>(null);
+  const back = () => { setView(null); el.current?.focus(); };
   const [drop, setDrop] = useState<{ to: "right" | "bottom"; box: React.CSSProperties } | null>(null);
   // drag the header (after 5px) over the pane body: lower 40% -> bottom dock, right 40% -> right dock
   const startDrag = (e: React.PointerEvent) => {
@@ -103,10 +105,10 @@ export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDo
   };
   const aid = `sg-arrow-${pane.id}`;
   return (
-    <aside ref={el} className={`sg ${dock}`} style={size ? { [dock === "right" ? "width" : "height"]: size } : undefined} aria-label="Subagents" tabIndex={-1} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+    <aside ref={el} className={`sg ${dock}`} style={size ? { [dock === "right" ? "width" : "height"]: size } : undefined} aria-label="Subagents" tabIndex={-1} onKeyDown={(e) => { if (e.key !== "Escape") return; if (view) back(); else onClose(); }}>
       <div className="sg-resize" role="separator" aria-orientation={dock === "right" ? "vertical" : "horizontal"} aria-label="Resize subagent view" onPointerDown={startResize} onDoubleClick={() => onSize(null, true)} />
-      <div className="sg-head" onPointerDown={startDrag} onMouseDown={(e) => { if (!(e.target as Element).closest("button")) e.preventDefault(); }}><span className="ellipsis">{data.subagents.length || !data.background.length ? "Subagents" : "Background"}{head && ` · ${head}`}</span><span className="grow" />{finished > 0 && <button className="sg-done-btn" aria-pressed={showDone} title={showDone ? "끝난 작업을 숨깁니다." : "숨긴 끝난 작업을 보여줍니다."} onClick={toggleDone}>{showDone ? "완료 숨기기" : `완료 ${shown.hidden}개 보기`}</button>}<button className="icon-btn" aria-label="Close" onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); onClose(); }} onClick={(e) => { e.stopPropagation(); if (e.detail === 0) onClose(); }}><X size={16} strokeWidth={1.5} /></button></div>
-      <div className="sg-scroll" ref={box}>
+      <div className="sg-head" onPointerDown={startDrag} onMouseDown={(e) => { if (!(e.target as Element).closest("button")) e.preventDefault(); }}><span className="ellipsis">{data.subagents.length || !data.background.length ? "Subagents" : "Background"}{head && ` · ${head}`}</span><span className="grow" />{!view && finished > 0 && <button className="sg-done-btn" aria-pressed={showDone} title={showDone ? "끝난 작업을 숨깁니다." : "숨긴 끝난 작업을 보여줍니다."} onClick={toggleDone}>{showDone ? "완료 숨기기" : `완료 ${shown.hidden}개 보기`}</button>}<button className="icon-btn" aria-label="Close" onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); onClose(); }} onClick={(e) => { e.stopPropagation(); if (e.detail === 0) onClose(); }}><X size={16} strokeWidth={1.5} /></button></div>
+      {viewed ? <SubagentTranscript key={view.id} a={viewed} now={now} onBack={back} /> : <div className="sg-scroll" ref={box}>
         {w > 0 && (
           <div className="sg-canvas" style={{ width: lay.width, height: lay.height }}>
             <svg width={lay.width} height={lay.height} aria-hidden="true">
@@ -115,17 +117,16 @@ export default function SubagentGraph({ pane, rootLabel, title, data, dock, onDo
             </svg>
             {lay.nodes.map((b) => {
               const n = byId.get(b.id)!, st = n.sub?.status ?? n.bg?.status ?? "running";
-              const cls = `sg-node${n.kind === "root" ? " root" : st === "running" ? "" : " dashed"}${pick === n.id ? " picked" : ""}`;
+              const cls = `sg-node${n.kind === "root" ? " root" : st === "running" ? "" : " dashed"}`;
               const style = { left: b.x, top: b.y, width: b.w, height: b.h };
               const card = <Card n={n} kids={data.subagents.filter((a) => a.parentId === n.id).length} now={now} Icon={Icon} light={light} rootAct={rootAct} />;
-              if (n.sub) return <button key={n.id} className={cls} style={style} aria-pressed={pick === n.id} onClick={() => setPick(pick === n.id ? null : n.id)}>{card}</button>;
+              if (n.sub) return <button key={n.id} className={cls} style={style} title="대화 보기" onClick={() => setView(n.sub!)}>{card}</button>;
               if (n.bg?.sessionId) { const sid = n.bg.sessionId; return <button key={n.id} className={cls} style={style} title="세션으로 이동" onClick={() => onFocusSession(sid)}>{card}</button>; }
               return <div key={n.id} className={cls} style={style}>{card}</div>;
             })}
           </div>
         )}
-      </div>
-      {picked && <div className="sg-detail"><SubagentDetail a={picked} /></div>}
+      </div>}
       {drop && <div className="drop-zone" style={drop.box} />}
     </aside>
   );

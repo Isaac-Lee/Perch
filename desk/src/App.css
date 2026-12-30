@@ -78,7 +78,7 @@ body.row-dragging, body.row-dragging * { cursor: grabbing !important; user-selec
 .sg-node { position: absolute; box-sizing: border-box; padding: 8px 12px; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; overflow: hidden; text-align: left; background: var(--surface-1); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 12px; line-height: 16px; }
 .sg-node.dashed { border-style: dashed; }
 button.sg-node { cursor: pointer; }
-button.sg-node:hover, .sg-node.picked { background: var(--surface-2); }
+button.sg-node:hover { background: var(--surface-2); }
 .sg-l1 { display: flex; align-items: center; gap: 8px; font-weight: 500; min-width: 0; }
 .sg-ico { width: 12px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 .sg-run { display: flex; align-items: center; gap: 4px; }
@@ -86,8 +86,11 @@ button.sg-node:hover, .sg-node.picked { background: var(--surface-2); }
 .sg-l2 { color: var(--text-2); }
 .sg-l3 { display: flex; }
 .sg-badge { max-width: 100%; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-3); font-size: 11px; line-height: 14px; }
-.sg-detail { flex: none; max-height: 40%; overflow: auto; padding: 8px 12px; border-top: 1px solid var(--line); }
-.sg-detail .chat-tool-body { padding-left: 0; }
+.sg-view-head { flex: none; display: flex; align-items: flex-start; gap: 4px; padding: 8px 12px 8px 4px; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 16px; }
+.sg-view-head > div { flex: 1; min-width: 0; padding-top: 4px; }
+.sg-view-goal { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.sg-view-meta { margin-top: 2px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.sg .chat-scroll:focus { outline: none; }
 .row-sub-btn { color: var(--text-3); } .row-sub-btn:hover { color: var(--text); }
 .row-line-link { cursor: pointer; } .row-line-link:hover { color: var(--text); }
 .stop-btn.on { color: var(--accent); }

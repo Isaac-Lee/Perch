@@ -6,6 +6,7 @@ mod notify;
 mod omp;
 mod pty;
 mod sessions;
+mod transcript;
 
 use tauri::Manager;
 
@@ -48,6 +49,8 @@ pub fn run() {
       import::import_list,
       import::import_sessions,
       sessions::session_force_idle,
+      transcript::subagent_transcript,
+      transcript::subagent_children,
       hermes::hermes_status,
       hermes::hermes_connect,
       hermes::hermes_disconnect,

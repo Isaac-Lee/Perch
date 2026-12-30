@@ -10,6 +10,7 @@ import TerminalView from "./TerminalView";
 import { loadGraphDock, loadGraphSize, saveGraphDock, saveGraphSize } from "../lib/uiSettings";
 import SubagentGraph from "./SubagentGraph";
 import { useNow } from "../lib/useNow";
+import { usePastSubagents } from "../lib/subagentTranscript";
 
 // Memoized: the grid passes stable callbacks (they take the pane id) so a 1 s clock tick never reaches here; header and footer keep their own clock.
 export default memo(function Pane({ pane, session, focused, stopCount, onFocus, onClose, onStop, left, right, top, bottom, dragging, onDragStart, bgSessions, onFocusSession }: {
@@ -18,7 +19,8 @@ export default memo(function Pane({ pane, session, focused, stopCount, onFocus, 
 }) {
   const now = useNow(60000); // only the stale / activity label here, so a minute is enough
   const chat = usePaneGraph().get(pane.id);
-  const data = useMemo(() => paneGraphData(chat, session, bgSessions), [chat, session, bgSessions]);
+  const past = usePastSubagents(pane.agent === "hermes" ? session?.sessionId ?? pane.sessionId : null, `${session?.state} ${session?.subagents.length}`);
+  const data = useMemo(() => paneGraphData(chat, session, bgSessions, past), [chat, session, bgSessions, past]);
   const open = useGraphOpen().has(pane.id);
   const has = data.subagents.length + data.background.length > 0;
   const ref = useRef<HTMLElement>(null);

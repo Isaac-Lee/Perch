@@ -519,6 +519,7 @@ describe("subagents", () => {
       if (m.params.type === "message.complete") turn1Done = true;
     }
     const subs = Object.values(s.subagents);
+    expect(subs.map((x) => x.sessionId).sort()).toEqual(["20260101_000000_000001", "20260101_000000_000002"]);
     expect(subs).toHaveLength(2);
     for (const a of subs) { expect(a.status).toBe("done"); expect(a.summary).toBeTruthy(); expect(a.durationSec).toBeGreaterThan(0); expect(a.delegationId).toBeTruthy(); }
     const host = s.items.find((i) => i.kind === "tool" && i.name === "delegate_task");

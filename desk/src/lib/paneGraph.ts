@@ -37,12 +37,23 @@ export const getGraphOpen = () => open;
 export const useGraphOpen = () => useSyncExternalStore(subscribe, getGraphOpen);
 
 const WORKING = ["running", "thinking", "tool"];
-/** Graph data of one pane: chat data when ChatView published any, else hook subagents and `bg_` child sessions. */
-export function paneGraphData(chat: PaneGraphData | undefined, session: Session | undefined, kids: Session[]): PaneGraphData {
-  if (chat) return { subagents: chat.subagents, background: chat.background.map((b) => (kids.some((k) => k.sessionId === b.taskId) ? { ...b, sessionId: b.taskId, tool: kids.find((k) => k.sessionId === b.taskId)!.tool } : b)) };
+/** The same child, whichever id each side knows: gateway frames use the subagent id, hooks only the child's session id. */
+export const sameSub = (a: SubagentLive, b: SubagentLive) => a.id === b.id || a.sessionId === b.id || a.id === b.sessionId || (!!a.sessionId && a.sessionId === b.sessionId);
+
+/** Graph data of one pane: chat data when ChatView published any, else hook subagents and `bg_` child sessions. `past` (children stored
+ *  by Hermes) adds the ones neither has seen, e.g. after a restart, and tells a hook child its id, parent and model. */
+export function paneGraphData(chat: PaneGraphData | undefined, session: Session | undefined, kids: Session[], past: SubagentLive[] = []): PaneGraphData {
+  const add = (seen: SubagentLive[]) => (past.length ? [...past.filter((p) => !seen.some((a) => sameSub(a, p))), ...seen] : seen);
+  if (chat) return { subagents: add(chat.subagents), background: chat.background.map((b) => (kids.some((k) => k.sessionId === b.taskId) ? { ...b, sessionId: b.taskId, tool: kids.find((k) => k.sessionId === b.taskId)!.tool } : b)) };
   const n = session?.subagents.length ?? 0;
   return {
-    subagents: (session?.subagents ?? []).map((a, index) => ({ id: a.id, index, count: n, goal: a.goal, model: "", status: "running", tool: a.tool ?? "", toolPreview: "", toolCount: 0, depth: 0, startAt: a.start * 1000 })),
+    subagents: add((session?.subagents ?? []).map((a, index): SubagentLive => {
+      const hook: SubagentLive = { id: a.id, index, count: n, goal: a.goal, model: "", status: "running", tool: a.tool ?? "", toolPreview: "", toolCount: 0, depth: 0, startAt: a.start * 1000 };
+      const p = past.find((x) => sameSub(x, hook));
+      if (!p) return hook;
+      // the stop hook comes only after the whole batch, so a stored end wins; a queued child has no stored goal yet
+      return { ...p, goal: p.goal || hook.goal, ...(p.durationSec == null ? { status: "running", tool: hook.tool } : {}) };
+    })),
     background: kids.map((k) => ({ taskId: k.sessionId, sessionId: k.sessionId, tool: k.tool, text: sessionTitle(k), status: WORKING.includes(k.state) ? "running" : "done", startedAt: (k.turnStart ?? k.since) * 1000, durationS: k.lastTurn ?? undefined })),
   };
 }
