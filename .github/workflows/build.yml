@@ -3,6 +3,7 @@ name: Build installers
 # Pull requests build the Windows installer; manual runs also build the macOS one. Both are kept as run artifacts.
 # A tag like v0.1.0 publishes the Windows installer as the latest release.
 # A macOS dmg is built only on request: `gh workflow run build.yml --ref v0.1.0` attaches it to that release.
+# macOS runners are often unavailable, so nothing waits for that build and its failure does not fail the run.
 # Docs-only PRs (Markdown, docs/, LICENSE) skip the build.
 on:
   pull_request:
@@ -70,6 +71,7 @@ jobs:
     name: "build (macos-latest, dmg, desk/src-tauri/target/release/bundle/dmg/*.dmg)"
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest # Apple Silicon
+    continue-on-error: true
     timeout-minutes: 40
     env:
       NAME: perch-macos-latest
@@ -80,11 +82,10 @@ jobs:
         working-directory: desk
     steps: *build-steps
 
-  # One published release per tag, after the installers are built and the versions check out.
+  # One published release per tag, after the Windows installer is built and the versions check out.
   release:
-    # !cancelled() keeps a skipped macos job from skipping this one.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result != 'failure' && needs.macos.result != 'cancelled' }}
-    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -105,15 +106,36 @@ jobs:
           exit $bad
       - uses: actions/download-artifact@v7
         with:
+          name: perch-windows-latest
           path: dist
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        # find, not a glob: a lone artifact is unpacked straight into dist, several get a directory each
+        # already published (a manual run for the dmg): leave it as it is
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # already published: only add the dmg, never touch what is there
-            gh release upload "$GITHUB_REF_NAME" $(find dist -name '*.dmg')
-          else
-            gh release create "$GITHUB_REF_NAME" --latest --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" $(find dist -type f)
-          fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --latest --title "Perch $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" dist/*.exe
+
+  # Adds the dmg to the release when a manual run on a tag managed to build one.
+  dmg:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # a pattern, not a name: finding nothing is not an error
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: perch-macos-*
+          merge-multiple: true
+          path: dist
+      - name: Attach dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          dmg=$(find . -name '*.dmg')
+          [ -n "$dmg" ] || { echo "::warning::no macOS dmg was built, the release stays without one"; exit 0; }
+          gh release upload "$GITHUB_REF_NAME" $dmg
