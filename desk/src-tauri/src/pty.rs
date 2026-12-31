@@ -62,6 +62,17 @@ pub fn spawn(
     let mut cmd = CommandBuilder::new(program);
     cmd.args(args);
     cmd.cwd(cwd);
+    // an app opened from the desktop has no terminal environment; set before `env` so callers win
+    #[cfg(unix)]
+    {
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+    }
+    // without any locale the shell treats non-ASCII (Korean) input as raw bytes
+    #[cfg(target_os = "macos")]
+    if ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|k| std::env::var_os(k).is_none_or(|v| v.is_empty())) {
+        cmd.env("LC_CTYPE", "UTF-8");
+    }
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -183,6 +194,18 @@ mod tests {
             }
             assert!(t.elapsed() < Duration::from_secs(3), "exited={exited} out={text:?}");
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn term_is_set() {
+        let (tx, rx) = mpsc::channel();
+        let _p = spawn("sh", &["-c".into(), "echo T=$TERM".into()], &tmp(), &[], 80, 24,
+            move |b| { let _ = tx.send(b.to_vec()); }, |_, _| {}).unwrap();
+        let mut out = Vec::new();
+        while !String::from_utf8_lossy(&out).contains("T=xterm-256color") {
+            out.extend(rx.recv_timeout(Duration::from_secs(3)).expect("TERM=xterm-256color in the output"));
         }
     }
 

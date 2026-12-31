@@ -46,6 +46,11 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Unique across runs: state files keep their PERCH_PANE, so a bare counter would tie a new pane to an old session.
+fn pane_id(ms: u64, n: u64) -> String {
+    format!("p{ms:x}-{n}")
+}
+
 /// Links Hermes panes to sessions. Returns true if any pane changed.
 /// 1) a pane holding an id prefix gets the unique full id that starts with it;
 /// 2) a still unlinked pane gets the earliest unlinked session first seen after the pane was created.
@@ -127,6 +132,28 @@ impl Desk {
 
     pub fn relink(&self, sessions: &[SessionInfo], first_seen: &HashMap<String, u64>) -> bool {
         relink_entries(&mut self.0.lock().unwrap().entries, sessions, first_seen)
+    }
+
+    /// Re-reads each pane's repo and branch (the user may switch at any time). True if any changed.
+    pub fn refresh_git(&self) -> bool {
+        let panes: Vec<(String, String)> =
+            self.0.lock().unwrap().entries.iter().map(|e| (e.info.id.clone(), e.info.cwd.clone())).collect();
+        // file reads happen unlocked, once per folder
+        let mut git = HashMap::new();
+        for (_, cwd) in &panes {
+            git.entry(cwd.as_str()).or_insert_with(|| git_info(Path::new(cwd)));
+        }
+        let mut changed = false;
+        let mut g = self.0.lock().unwrap();
+        for e in &mut g.entries {
+            let Some((repo_root, branch)) = git.get(e.info.cwd.as_str()) else { continue };
+            if e.info.repo_root != *repo_root || e.info.branch != *branch {
+                e.info.repo_root = repo_root.clone();
+                e.info.branch = branch.clone();
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Records the id found in a pane's banner (only if the pane has none yet).
@@ -242,7 +269,8 @@ pub async fn pane_create(
     let id = {
         let mut g = desk.0.lock().unwrap();
         g.next += 1;
-        let id = format!("p{}", g.next);
+        let ms = now_ms();
+        let id = pane_id(ms, g.next);
         g.entries.push(Entry {
             info: PaneInfo {
                 id: id.clone(), agent, cwd, repo_root, branch, window: window.label().to_string(), created_at,
@@ -250,7 +278,7 @@ pub async fn pane_create(
             },
             pty: None,
             chan: Arc::default(),
-            created_ms: now_ms(),
+            created_ms: ms,
             resume,
         });
         id
@@ -609,6 +637,36 @@ mod tests {
         let mut es = vec![entry("p1", "hermes", 1000, None)];
         assert!(!relink_entries(&mut es, &[s], &fs));
         assert_eq!(es[0].info.session_id, None);
+    }
+
+    #[test]
+    fn pane_ids_differ_between_runs() {
+        let (a, b) = (pane_id(1_700_000_000_000, 1), pane_id(1_700_000_005_000, 1));
+        assert!(perch_hook::safe_id(&a) && a != b);
+        // a session of an earlier run named "p1" does not take a new pane
+        let mut s = sess("old");
+        s.pane = Some("p1".into());
+        s.state = "closed".into();
+        let mut es = vec![entry(&a, "hermes", 1000, None)];
+        assert!(!relink_entries(&mut es, &[s], &HashMap::new()));
+        assert_eq!(es[0].info.session_id, None);
+    }
+
+    #[test]
+    fn refresh_git_follows_head() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir(t.path().join(".git")).unwrap();
+        let head = |b: &str| fs::write(t.path().join(".git/HEAD"), format!("ref: refs/heads/{b}\n")).unwrap();
+        head("main");
+        let desk = Desk::default();
+        let mut e = entry("p1", "shell", 0, None);
+        e.info.cwd = t.path().to_string_lossy().into_owned();
+        desk.0.lock().unwrap().entries.push(e);
+        assert!(desk.refresh_git());
+        assert!(!desk.refresh_git());
+        head("feat");
+        assert!(desk.refresh_git());
+        assert_eq!(desk.snapshot()[0].branch.as_deref(), Some("feat"));
     }
 
     const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
