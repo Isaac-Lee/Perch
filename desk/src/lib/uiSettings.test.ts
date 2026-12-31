@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadPaneSizes, savePaneSizes, loadGraphSize, saveGraphSize, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived, loadNotify, saveNotify } from "./uiSettings";
+import { clampSidebarWidth, loadNewPane, loadPaneLayout, savePaneLayout, loadPaneSizes, savePaneSizes, loadGraphSize, saveGraphSize, loadTheme, saveTheme, loadDismissed, saveDismissed, loadSessionOrder, loadSessionSort, pushRecent, removeRecent, loadRecentFolders, saveSessionOrder, saveSessionSort, loadGroupBy, saveGroupBy, loadReadAt, saveReadAt, markRead, MAX_ORDER, loadOpenPanes, saveOpenPanes, subscribeStored, saveArchived, loadArchived, loadNotify, saveNotify, addRecentFolder, dropRecentFolder } from "./uiSettings";
 
 test("pushRecent moves to front, dedupes, caps at 8", () => {
   expect(pushRecent(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
@@ -146,7 +146,7 @@ test("group-by load validates, defaults to folder", () => {
   vi.unstubAllGlobals();
 });
 
-test("recent folders drop empty entries and fall back to a non-empty seed", () => {
+test("recent folders drop empty entries and use the seed only when no list is stored", () => {
   const store: Record<string, string> = {};
   vi.stubGlobal("localStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
   expect(loadRecentFolders(["/home/u"])).toEqual(["/home/u"]);
@@ -154,7 +154,11 @@ test("recent folders drop empty entries and fall back to a non-empty seed", () =
   store["perch.recentFolders"] = '["", "/a"]';
   expect(loadRecentFolders(["/home/u"])).toEqual(["/a"]);
   store["perch.recentFolders"] = '[""]';
-  expect(loadRecentFolders(["/home/u"])).toEqual(["/home/u"]);
+  expect(loadRecentFolders(["/home/u"])).toEqual([]);
+  for (const bad of ["{}", "null", "{not json"]) { store["perch.recentFolders"] = bad; expect(loadRecentFolders(["/home/u"])).toEqual(["/home/u"]); }
+  delete store["perch.recentFolders"];
+  dropRecentFolder(["/home/u"], "/home/u"); // removing the last entry sticks
+  expect(loadRecentFolders(["/home/u"])).toEqual([]);
   vi.unstubAllGlobals();
 });
 
@@ -195,4 +199,14 @@ test("notify prefs default to on and tolerate junk", () => {
   expect(loadNotify()).toEqual({ done: true, needs: true });
   saveNotify({ done: false, needs: true });
   expect(loadNotify()).toEqual({ done: false, needs: true });
+});
+
+test("a folder another window stored after the first load survives the next push", () => {
+  const store: Record<string, string> = {};
+  vi.stubGlobal("localStorage", { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
+  addRecentFolder(["/seed"], "/a");
+  store["perch.recentFolders"] = JSON.stringify(["/other", "/a", "/seed"]);
+  addRecentFolder(["/seed"], "/b");
+  expect(loadRecentFolders([])).toEqual(["/b", "/other", "/a", "/seed"]);
+  vi.unstubAllGlobals();
 });

@@ -4,13 +4,13 @@ import type { AgentKind, PaneView } from "./types";
 import { SESSION_SORTS, type GroupBy, type SessionSort } from "./groups";
 
 // ponytail: localStorage until stage 2 moves settings to a Tauri config file
-const read = <T>(key: string, fallback: T): T => {
+export const read = <T>(key: string, fallback: T): T => {
   try { const v = localStorage.getItem(key); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
 };
 // Windows share localStorage: other windows' writes arrive as `storage` events, this window's via `listeners`.
 const listeners = new Set<() => void>();
 if (typeof window !== "undefined") window.addEventListener("storage", () => listeners.forEach((f) => f()));
-const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } listeners.forEach((f) => f()); };
+export const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } listeners.forEach((f) => f()); };
 export const subscribeStored = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 /** Live value of a stored setting: follows writes from this and other windows. Writers must start from the
  *  current stored value (`load*()`), not from a render's copy, so windows merge instead of overwriting. */
@@ -62,7 +62,7 @@ export type ThemeId = (typeof THEMES)[number][0];
 export const loadTheme = (): ThemeId => { const v = read<unknown>("perch.theme", "dark"); return THEMES.some(([id]) => id === v) ? (v as ThemeId) : "dark"; };
 export const saveTheme = (t: ThemeId) => write("perch.theme", t);
 
-// Pane ids restart at p1 every run, so the layout is stored as positions in the open-pane list ("0", "1", ...), one key per window.
+// Pane ids are new every run (a reopened pane gets another one), so the layout is stored as positions in the open-pane list ("0", "1", ...), one key per window.
 const layoutKey = () => `perch.paneLayout.${WINDOW}`;
 export const loadPaneLayout = (): string[][] => {
   const v = read<unknown>(layoutKey(), []);
@@ -110,10 +110,13 @@ export const pushRecent = (list: string[], f: string): string[] => [f, ...list.f
 export const removeRecent = (list: string[], f: string): string[] => list.filter((x) => !sameFolder(x, f));
 export const loadRecentFolders = (seed: string[]): string[] => {
   const v = read<unknown>("perch.recentFolders", null);
-  const list = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
-  return list.length > 0 ? dedupe(list) : seed.filter((x) => x.trim() !== "");
+  // a stored empty list stays empty: the user removed every entry
+  return dedupe((Array.isArray(v) ? v : seed).filter((x): x is string => typeof x === "string" && x.trim() !== ""));
 };
 export const saveRecentFolders = (list: string[]) => write("perch.recentFolders", list);
+// Change the stored list, never a render's copy: another window may have written since.
+export const addRecentFolder = (seed: string[], f: string) => saveRecentFolders(pushRecent(loadRecentFolders(seed), f));
+export const dropRecentFolder = (seed: string[], f: string) => saveRecentFolders(removeRecent(loadRecentFolders(seed), f));
 export const saveNewPane =(v: NewPaneDefaults) => write("perch.newPane", v);
 
 /** User-chosen dock of the subagent graph; null = automatic by pane width. */

@@ -41,16 +41,75 @@ pub fn home() -> PathBuf {
     home_from(e("HERMES_HOME"), cfg!(windows), e("LOCALAPPDATA"), e("USERPROFILE").or_else(|| e("HOME")))
 }
 
-/// PATH's `hermes` first, then `<home>/bin/hermes`.
+#[cfg(any(target_os = "macos", test))]
+const PATH_START: &str = "__PERCH_PATH_START__";
+#[cfg(any(target_os = "macos", test))]
+const PATH_END: &str = "__PERCH_PATH_END__";
+
+/// The PATH printed between the markers (rc files may print around them), followed by the old entries it lacks.
+#[cfg(any(target_os = "macos", test))]
+fn merged_path(output: &str, old: &str) -> Option<String> {
+    let (found, _) = output.split_once(PATH_START)?.1.split_once(PATH_END)?;
+    if found.is_empty() {
+        return None;
+    }
+    let mut all: Vec<&str> = Vec::new();
+    for d in found.split(':').chain(old.split(':')) {
+        if !d.is_empty() && !all.contains(&d) {
+            all.push(d);
+        }
+    }
+    Some(all.join(":"))
+}
+
+/// An app opened from Finder only has the system PATH, so hermes, omp and opencode are not found: take the login
+/// shell's. Must run before any other thread exists. A slow or hanging rc file costs at most 3s.
+#[cfg(target_os = "macos")]
+pub fn fix_path() {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    if std::env::var_os("TERM").is_some_and(|t| !t.is_empty()) {
+        return; // started from a terminal: PATH is already right
+    }
+    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+    let print = format!("printf '%s%s%s' {PATH_START} \"$PATH\" {PATH_END}");
+    let Ok(mut child) = Command::new(shell).args(["-ilc", &print])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return };
+    let Some(mut out) = child.stdout.take() else { return };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // stop at the end marker, not at EOF: something the rc file left running may keep the pipe open
+        let (mut all, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Ok(n @ 1..) = out.read(&mut buf) {
+            all.extend_from_slice(&buf[..n]);
+            if String::from_utf8_lossy(&all).contains(PATH_END) {
+                break;
+            }
+        }
+        let _ = tx.send(String::from_utf8_lossy(&all).into_owned());
+    });
+    let printed = rx.recv_timeout(std::time::Duration::from_secs(3));
+    let _ = child.kill();
+    let _ = child.wait();
+    let old = std::env::var("PATH").unwrap_or_default();
+    if let Some(path) = printed.ok().and_then(|p| merged_path(&p, &old)) {
+        // SAFETY: called first thing in run(); the only other thread reads a pipe and never touches the environment.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
+/// PATH's `hermes` first, then `<home>/bin/hermes`, then `<user home>/.local/bin/hermes`.
 // ponytail: only the real executable is looked up (no .cmd/.bat shims, they cannot be spawned directly).
-pub fn find_exe(home: &Path, path_var: Option<&OsStr>, windows: bool) -> Option<PathBuf> {
+pub fn find_exe(home: &Path, user_home: Option<&Path>, path_var: Option<&OsStr>, windows: bool) -> Option<PathBuf> {
     let name = if windows { "hermes.exe" } else { "hermes" };
     let from_path = path_var.into_iter().flat_map(std::env::split_paths).map(|d| d.join(name));
-    from_path.chain([home.join("bin").join(name)]).find(|p| p.is_file())
+    let local = user_home.map(|u| u.join(".local").join("bin").join(name));
+    from_path.chain([home.join("bin").join(name)]).chain(local).find(|p| p.is_file())
 }
 
 pub fn exe() -> Option<PathBuf> {
-    find_exe(&home(), std::env::var_os("PATH").as_deref(), cfg!(windows))
+    let user = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
+    find_exe(&home(), user.as_deref(), std::env::var_os("PATH").as_deref(), cfg!(windows))
 }
 
 pub fn hook_path() -> PathBuf {
@@ -155,8 +214,23 @@ fn split_block(text: &str) -> Result<(String, bool), String> {
 }
 
 fn write_atomic(path: &Path, data: &str) -> Result<(), String> {
-    let tmp = path.with_extension("perch-tmp");
-    std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| format!("{}: {e}", path.display()))
+    // a symlinked config (dotfiles) stays a link: what it points at is replaced
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let tmp = target.with_extension("perch-tmp");
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        // permissions first: a private file's content is never readable by others, not even in the temp file
+        if let Ok(m) = std::fs::metadata(&target) {
+            f.set_permissions(m.permissions())?;
+        }
+        std::io::Write::write_all(&mut f, data.as_bytes())?;
+        drop(f);
+        std::fs::rename(&tmp, &target)
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
 }
 
 /// Seconds since epoch -> `YYYY-MM-DDTHH:MM:SSZ` (days-to-civil algorithm).
@@ -532,13 +606,44 @@ mod tests {
         fs::create_dir_all(&bin).unwrap();
         let path = std::env::join_paths([&bin]).unwrap();
         // none
-        assert_eq!(find_exe(&home, Some(&path), cfg!(windows)), None);
+        let user = t.path().join("user");
+        let local = user.join(".local").join("bin");
+        fs::create_dir_all(&local).unwrap();
+        let find = || find_exe(&home, Some(&user), Some(&path), cfg!(windows));
+        assert_eq!(find(), None);
+        // ~/.local/bin is the last resort
+        fs::write(local.join(name), "").unwrap();
+        assert_eq!(find(), Some(local.join(name)));
         // under <home>/bin
         fs::write(home.join("bin").join(name), "").unwrap();
-        assert_eq!(find_exe(&home, Some(&path), cfg!(windows)), Some(home.join("bin").join(name)));
+        assert_eq!(find(), Some(home.join("bin").join(name)));
         // PATH wins
         fs::write(bin.join(name), "").unwrap();
-        assert_eq!(find_exe(&home, Some(&path), cfg!(windows)), Some(bin.join(name)));
+        assert_eq!(find(), Some(bin.join(name)));
+    }
+
+    #[test]
+    fn shell_path_merge() {
+        let out = format!("motd\n{PATH_START}/a:/usr/bin:/a{PATH_END}bye\n");
+        assert_eq!(merged_path(&out, "/usr/bin:/bin").as_deref(), Some("/a:/usr/bin:/bin"));
+        assert_eq!(merged_path("/a:/b", "/bin"), None);
+        assert_eq!(merged_path(&format!("{PATH_START}/a"), "/bin"), None, "cut off");
+        assert_eq!(merged_path(&format!("{PATH_START}{PATH_END}"), "/bin"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn connect_keeps_symlinked_private_config() {
+        use std::os::unix::fs::PermissionsExt;
+        let (t, home, hook) = setup();
+        let real = t.path().join("dotfiles.yaml");
+        fs::write(&real, "a: 1\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, home.join("config.yaml")).unwrap();
+        connect(&home, &hook).unwrap();
+        assert!(fs::symlink_metadata(home.join("config.yaml")).unwrap().file_type().is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains(BEGIN));
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

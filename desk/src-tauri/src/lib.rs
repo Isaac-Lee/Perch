@@ -12,6 +12,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  #[cfg(target_os = "macos")]
+  hermes::fix_path(); // first: it sets an env var, which is only safe while there is one thread
   tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| desk::open_window(app)))
     .plugin(tauri_plugin_dialog::init())

@@ -4,10 +4,29 @@ import type { AgentKind } from "../lib/types";
 import { THEMES, sameFolder, loadNotify, saveNotify, useStored, type NewPaneDefaults, type ThemeId } from "../lib/uiSettings";
 import { isTauri, hermesStatus, hermesConnect, hermesDisconnect, hermesGatewayStop, type HermesStatus } from "../lib/backend";
 import { useDismiss } from "../lib/useDismiss";
-import { FONT_CHOICES, clampSize, type TermSettings } from "../lib/termSettings";
+import { FONT_CHOICES, clampSize, typedSize, type TermSettings } from "../lib/termSettings";
 
 const CUSTOM = "__custom";
 const AGENT_CHOICES: [AgentKind, string][] = [["hermes", "Hermes"], ["opencode", "OpenCode"], ["omp", "Oh My Pi"], ["shell", "Shell"]];
+
+function SizeStepper({ value, onSize }: { value: number; onSize: (n: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null); // text being typed; null = show the current size
+  const step = (n: number) => { setDraft(null); onSize(clampSize(n)); };
+  const commit = () => {
+    if (draft === null) return;
+    const n = typedSize(draft, true);
+    if (n !== null) onSize(n);
+    setDraft(null);
+  };
+  return (
+    <div className="stepper">
+      <button aria-label="Decrease" onClick={() => step(value - 1)}><Minus size={14} strokeWidth={1.5} /></button>
+      <input type="number" aria-label="Font size" min={10} max={24} value={draft ?? value} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
+        onChange={(e) => { setDraft(e.target.value); const n = typedSize(e.target.value); if (n !== null) onSize(n); }} />
+      <button aria-label="Increase" onClick={() => step(value + 1)}><Plus size={14} strokeWidth={1.5} /></button>
+    </div>
+  );
+}
 
 export default function SettingsMenu({ theme, onTheme, value, onChange, pane, onPane, folders, restorePanes, onRestorePanes }: {
   theme: ThemeId; onTheme: (t: ThemeId) => void; value: TermSettings; onChange: (s: TermSettings) => void; pane: NewPaneDefaults; onPane: (v: NewPaneDefaults) => void; folders: string[]; restorePanes: boolean; onRestorePanes: (v: boolean) => void;
@@ -30,12 +49,14 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
   useDismiss(ref, open, close);
   const preset = FONT_CHOICES.includes(value.fontFamily);
   const folderListed = folders.some((x) => sameFolder(x, pane.cwd));
-  const [customFont, setCustomFont] = useState(!preset);
-  const [customFolder, setCustomFolder] = useState(!folderListed);
-  const size = (n: number) => onChange({ ...value, fontSize: clampSize(n) });
+  const [customFont, setCustomFont] = useState(false);
+  const [customFolder, setCustomFolder] = useState(false);
+  // `value` and `pane` follow other windows, so an unlisted one counts as custom at every render
+  const showCustomFont = customFont || !preset;
+  const showCustomFolder = customFolder || !folderListed;
   return (
     <div className="menu-wrap" ref={ref}>
-      <button className="icon-btn" aria-label="Settings" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}><Settings size={16} strokeWidth={1.5} /></button>
+      <button className="icon-btn" aria-label="Settings" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setOpen(!open); setCustomFont(false); setCustomFolder(false); }}><Settings size={16} strokeWidth={1.5} /></button>
       {open && (
         <div className="menu settings" role="dialog" aria-label="Settings">
           <div className="set-group">
@@ -49,7 +70,7 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
           <div className="set-group">
             <div className="set-title">Terminal</div>
             <label className="set-row"><span>Font</span>
-              <select className="field" value={customFont ? CUSTOM : value.fontFamily} onChange={(e) => {
+              <select className="field" value={showCustomFont ? CUSTOM : value.fontFamily} onChange={(e) => {
                 if (e.target.value === CUSTOM) setCustomFont(true);
                 else { setCustomFont(false); onChange({ ...value, fontFamily: e.target.value }); }
               }}>
@@ -57,18 +78,14 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
                 <option value={CUSTOM}>Custom…</option>
               </select>
             </label>
-            {customFont && (
+            {showCustomFont && (
               <div className="set-row"><span />
                 <input className="field" placeholder="Font name" aria-label="Custom font" autoFocus defaultValue={preset ? "" : value.fontFamily}
-                  onChange={(e) => e.target.value.trim() && onChange({ ...value, fontFamily: e.target.value.trim() })} />
+                  onChange={(e) => { setCustomFont(true); if (e.target.value.trim()) onChange({ ...value, fontFamily: e.target.value.trim() }); }} />
               </div>
             )}
             <div className="set-row"><span>Size</span>
-              <div className="stepper">
-                <button aria-label="Decrease" onClick={() => size(value.fontSize - 1)}><Minus size={14} strokeWidth={1.5} /></button>
-                <input type="number" min={10} max={24} value={value.fontSize} onChange={(e) => size(e.target.valueAsNumber)} />
-                <button aria-label="Increase" onClick={() => size(value.fontSize + 1)}><Plus size={14} strokeWidth={1.5} /></button>
-              </div>
+              <SizeStepper value={value.fontSize} onSize={(fontSize) => onChange({ ...value, fontSize })} />
             </div>
           </div>
           <div className="set-group">
@@ -79,7 +96,7 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
               </select>
             </label>
             <label className="set-row"><span>Folder</span>
-              <select className="field" aria-label="Default folder" title={pane.cwd} value={customFolder ? CUSTOM : pane.cwd} onChange={(e) => {
+              <select className="field" aria-label="Default folder" title={pane.cwd} value={showCustomFolder ? CUSTOM : pane.cwd} onChange={(e) => {
                 if (e.target.value === CUSTOM) setCustomFolder(true);
                 else { setCustomFolder(false); onPane({ ...pane, cwd: e.target.value }); }
               }}>
@@ -87,10 +104,10 @@ export default function SettingsMenu({ theme, onTheme, value, onChange, pane, on
                 <option value={CUSTOM}>Custom…</option>
               </select>
             </label>
-            {customFolder && (
+            {showCustomFolder && (
               <div className="set-row"><span />
                 <input className="field" placeholder="Folder path" aria-label="Custom folder" autoFocus defaultValue={folderListed ? "" : pane.cwd}
-                  onChange={(e) => e.target.value.trim() && onPane({ ...pane, cwd: e.target.value.trim() })} />
+                  onChange={(e) => { setCustomFolder(true); if (e.target.value.trim()) onPane({ ...pane, cwd: e.target.value.trim() }); }} />
               </div>
             )}
             <label className="set-row"><span>Restore</span>

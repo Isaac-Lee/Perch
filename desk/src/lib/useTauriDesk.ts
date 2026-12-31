@@ -34,6 +34,12 @@ export function toSession(s: SessionInfo, pane?: PaneInfo): Session {
   };
 }
 
+/** The pane showing a session: the state file's link, else (the poller has not linked it yet) the pane's own session or pane id. */
+export function findPane(sessionId: string, sInfos: SessionInfo[], infos: PaneInfo[]): PaneInfo | undefined {
+  const paneId = sInfos.find((s) => s.sessionId === sessionId)?.paneId;
+  return infos.find((i) => i.id === paneId) ?? infos.find((i) => i.sessionId === sessionId) ?? infos.find((i) => i.id === sessionId);
+}
+
 export function useTauriDesk(hermesView: PaneView = "chat") {
   const hermesViewRef = useRef(hermesView);
   hermesViewRef.current = hermesView;
@@ -92,24 +98,45 @@ export function useTauriDesk(hermesView: PaneView = "chat") {
   }, []);
   useEffect(() => { setFocused((f) => (f && !infos.some((i) => i.id === f) ? null : f)); }, [infos]);
 
-  const addPane = useCallback((agent: AgentKind, cwd: string, view?: PaneView) => { paneCreate(agent, cwd, undefined, agent === "hermes" ? view : undefined).then(setFocused, console.error); }, []);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const dismissError = useCallback(() => setOpenError(null), []);
+  const opening = useRef(new Set<string>()); // sessions whose pane is still being created: a second click must not open them again
+  const openPane = useCallback(async (agent: AgentKind, cwd: string, resume?: string, view?: PaneView, sessionId = resume) => {
+    if (sessionId) {
+      if (opening.current.has(sessionId)) return false;
+      opening.current.add(sessionId);
+    }
+    try {
+      setFocused(await paneCreate(agent, cwd, resume, agent === "hermes" ? view : undefined));
+      setOpenError(null);
+      return true;
+    } catch (e) {
+      console.error(e);
+      setOpenError(String(e));
+      return false;
+    } finally {
+      if (sessionId) opening.current.delete(sessionId);
+    }
+  }, []);
+  const addPane = useCallback((agent: AgentKind, cwd: string, view?: PaneView) => openPane(agent, cwd, undefined, view), [openPane]);
   const closePane = useCallback((id: string) => { paneClose(id).catch(console.error); }, []);
   const focusPaneInfo = useCallback((info: PaneInfo) => {
     if (info.window === WINDOW) setFocused(info.id);
     else paneFocus(info.id).then(() => windowFocus(info.window)).catch(console.error);
   }, []);
-  const focusSession = useCallback((sessionId: string) => {
-    const s = sInfosRef.current.find((x) => x.sessionId === sessionId);
-    if (!s) {
-      const info = infosRef.current.find((i) => i.id === sessionId || i.sessionId === sessionId);
-      if (info) focusPaneInfo(info);
-      return;
-    }
-    const info = s.paneId ? infosRef.current.find((i) => i.id === s.paneId) : undefined;
+  /** Shows a saved session: its pane if it has one, else a new pane for it. */
+  const resume = useCallback((agent: AgentKind, cwd: string, sessionId: string) => {
+    const info = findPane(sessionId, sInfosRef.current, infosRef.current);
     if (info) focusPaneInfo(info);
     // 에이전트별 resume은 백엔드 `pane_create`의 resume 처리에 추가한다. 그 전까지 다른 에이전트는 새 칸만 연다.
-    else paneCreate(s.agent, s.cwd, canResume(s.agent) ? sessionId : undefined, s.agent === "hermes" ? hermesViewRef.current : undefined).then(setFocused, console.error);
-  }, [focusPaneInfo]);
+    else openPane(agent, cwd, canResume(agent) ? sessionId : undefined, hermesViewRef.current, sessionId);
+  }, [focusPaneInfo, openPane]);
+  const focusSession = useCallback((sessionId: string) => {
+    const s = sInfosRef.current.find((x) => x.sessionId === sessionId);
+    if (s) return resume(s.agent, s.cwd, sessionId);
+    const info = findPane(sessionId, sInfosRef.current, infosRef.current);
+    if (info) focusPaneInfo(info);
+  }, [resume, focusPaneInfo]);
   useNotify(sInfos, infos, focusedPaneId, focusSession);
   const stop = useCallback((sessionId: string) => {
     const paneId = sInfosRef.current.find((x) => x.sessionId === sessionId)?.paneId ?? infosRef.current.find((i) => i.sessionId === sessionId)?.id ?? sessionId;
@@ -127,5 +154,5 @@ export function useTauriDesk(hermesView: PaneView = "chat") {
     sessionApprove(sessionId, allow).catch(() => focusSession(sessionId));
   }, [focusSession]);
 
-  return { now, restored, sessions, panes, focusedPaneId, focusPane: setFocused, focusSession, addPane, closePane, approve, stop, fork, stopped: stoppedNone };
+  return { now, restored, sessions, panes, focusedPaneId, focusPane: setFocused, focusSession, resume, openError, dismissError, addPane, closePane, approve, stop, fork, stopped: stoppedNone };
 }

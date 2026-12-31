@@ -6,7 +6,7 @@ import { type Att, type ChatItem, type SubagentLive, type ToolGroup, type ToolIt
 import { imageMime, withFiles } from "../lib/composer";
 import { highlight } from "../lib/highlight";
 import { useAttachments } from "../lib/useAttachments";
-import { Markdown, artLines, isArt, tidyArt } from "../lib/markdown";
+import { Markdown, artLines, isArt, tidyArt, useCopy } from "../lib/markdown";
 import SubagentBlock from "./SubagentBlock";
 import MdBackdrop, { mdKey, renumberAfterDelete } from "./MdBackdrop";
 import { clip, kvRows, resultCount, resultView, thoughtTitle, toolTitle } from "../lib/toolView";
@@ -135,17 +135,23 @@ function BackgroundRow({ item }: { item: Extract<ChatItem, { kind: "background" 
   );
 }
 
+function AssistantMessage({ item }: { item: Extract<ChatItem, { kind: "assistant" }> }) {
+  const [done, copy] = useCopy(item.text);
+  return (
+    <div className="chat-assistant">
+      <Markdown text={item.text} onLink={(u) => { openUrl(u).catch(console.error); }} />
+      {!item.streaming && item.text.trim() && <div className="chat-acts"><button type="button" className="chat-act" aria-live="polite" onClick={copy}>{done ? "복사됨" : "복사"}</button></div>}
+    </div>
+  );
+}
+
 function ChatMessage({ item, subagents, actions }: { item: ChatItem | ToolGroup; subagents?: Record<string, SubagentLive>; actions?: ChatActions }) {
   const [open, setOpen] = useState(false);
   switch (item.kind) {
     case "user":
       return <UserBubble item={item} actions={actions} />;
     case "assistant":
-      return (
-        <div className="chat-assistant">
-          <Markdown text={item.text} onLink={(u) => { openUrl(u).catch(console.error); }} />
-        </div>
-      );
+      return <AssistantMessage item={item} />;
     case "thought": {
       const title = thoughtTitle(item.text);
       const parts = ["생각", title, item.durationS ? fmtElapsed(item.durationS) : ""].filter(Boolean);

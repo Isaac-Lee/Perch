@@ -13,8 +13,8 @@ type SlashResult = { items: SlashItem[]; replaceFrom: number };
 export default function ChatComposer({ running, disabled, focused, model, effort, draft, onDraftReplaced, history, onSend, onStop, onAttach, onListModels, onSetModel, onSetEffort, onCompleteSlash }: {
   model?: string;
   effort?: string;
-  /** text handed back by a prefill directive; applied whenever `n` changes */
-  draft?: { text: string; n: number };
+  /** a returned message or prefill directive; applied whenever `n` changes */
+  draft?: { text: string; n: number; attachments?: { path: string; mime: string; kept?: boolean }[] };
   /** a draft arrived over unsent text: the text it replaced */
   onDraftReplaced?: (old: string) => void;
   /** earlier prompts, newest first */
@@ -22,7 +22,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   running: boolean;
   disabled: boolean;
   focused: boolean;
-  onSend: (text: string, attachments: { path: string; mime: string }[]) => void;
+  onSend: (text: string, attachments: { path: string; mime: string; kept?: boolean }[]) => void;
   onStop: () => void;
   onAttach: (bytes: Uint8Array, mime: string) => Promise<{ path: string; mime: string }>;
   onListModels?: () => Promise<Providers>;
@@ -32,7 +32,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
 }) {
   const [text, setText] = useState("");
   const compRef = useRef<HTMLDivElement>(null);
-  const { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, onPaste, onPick, dropping } = useAttachments(onAttach, compRef, !disabled);
+  const { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, append, onPaste, onPick, dropping } = useAttachments(onAttach, compRef, !disabled);
   const ref = useRef<HTMLTextAreaElement>(null);
   // one menu at a time: the model menu (loading / ready / error) or the effort menu
   const [menu, setMenu] = useState<"closed" | "loading" | "ready" | "error" | "effort">("closed");
@@ -93,7 +93,15 @@ export default function ChatComposer({ running, disabled, focused, model, effort
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [menu]);
   useEffect(() => { if ((running || disabled) && menu !== "closed") setMenu("closed"); }, [running, disabled, menu]);
-  useEffect(() => { if (draft?.n) { if (text.trim() && text !== draft.text) onDraftReplaced?.(text); hist.current = { index: -1, saved: "" }; setHistIdx(-1); setText(draft.text); ref.current?.focus(); } }, [draft?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!draft?.n) return;
+    if (draft.attachments) append(draft.attachments);
+    if (draft.text || !draft.attachments) { // images alone leave the typed text as it is
+      if (text.trim() && text !== draft.text) onDraftReplaced?.(text);
+      hist.current = { index: -1, saved: "" }; setHistIdx(-1); setText(draft.text);
+    }
+    ref.current?.focus();
+  }, [draft?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Slash popup: only for a single line starting with "/" and the caret at its end; debounced, stale answers dropped.
   useEffect(() => {
@@ -142,7 +150,7 @@ export default function ChatComposer({ running, disabled, focused, model, effort
   const empty = !text.trim() && atts.length === 0 && files.length === 0;
   const send = () => {
     if (disabled || empty || uploading > 0) return;
-    onSend(withFiles(text.trim(), files), atts.map(({ path, mime }) => ({ path, mime })));
+    onSend(withFiles(text.trim(), files), atts.map(({ path, mime, kept }) => ({ path, mime, ...(kept ? { kept } : {}) })));
     hist.current = { index: -1, saved: "" }; setHistIdx(-1); setText(""); setFiles([]); reset(); setSlash(null);
   };
 
@@ -192,8 +200,8 @@ export default function ChatComposer({ running, disabled, focused, model, effort
         {atts.length + files.length > 0 && (
           <div className="chat-thumbs">
             {atts.map((a) => (
-              <div className="chat-thumb" key={a.path}>
-                <img src={a.url} alt="" />
+              <div className="chat-thumb" key={a.key}>
+                {a.url ? <img src={a.url} alt="" /> : <span className="chat-thumb-name" title={a.path}>{a.path.split(/[\\/]/).pop()}</span>}
                 <button className="chat-thumb-x" aria-label="Remove attachment" onClick={() => remove(a)}>×</button>
               </div>
             ))}

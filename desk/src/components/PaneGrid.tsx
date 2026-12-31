@@ -10,9 +10,11 @@ import Pane from "./Pane";
 // position is only an absolute left/top/right/bottom style, so each column can have its own row heights.
 const MIN_W = 240, MIN_H = 120; // px a cell may be dragged down to
 const edge = (f: number, lo: boolean) => (f <= 0 || f >= 1 ? 0 : `calc(${lo ? f * 100 : (1 - f) * 100}% + 0.5px)`); // 1px gap between neighbours
-export default function PaneGrid({ panes, layout, sizes, onSizes, onMove, sessions, focusedPaneId, stopped, onFocus, onClose, onStop, onFocusSession }: {
+export default function PaneGrid({ panes, layout, sizes, onSizes, onMove, sessions, focusedPaneId, stopped, onFocus, onClose, onStop, onFocusSession, maxId, onToggleMax }: {
   panes: PaneT[]; layout: Layout; sizes: Sizes; onSizes: (s: Sizes) => void; onMove: (id: string, target: DropTarget) => void; sessions: Session[]; focusedPaneId: string | null; onFocus: (id: string) => void; onClose: (id: string) => void;
   stopped: Record<string, number>; onStop: (sessionId: string) => void; onFocusSession: (sessionId: string) => void;
+  /** maximized pane, or null. The others keep their boxes and are only hidden, so nothing is resized or remounted. */
+  maxId: string | null; onToggleMax: (id: string) => void;
 }) {
   const tasks = useBackgroundTasks();
   const { cells, colEdges, rowEdges } = boxes(layout, sizes);
@@ -42,18 +44,20 @@ export default function PaneGrid({ panes, layout, sizes, onSizes, onMove, sessio
     <div className="grid" ref={gridRef}>
       {panes.map((p) => {
         const c = cells[p.id] ?? { x0: 0, x1: 1, y0: 0, y1: 1 };
+        const max = p.id === maxId;
         return (
           <Pane key={p.id} pane={p}
             session={p.sessionId ? byId.get(p.sessionId) : undefined} onFocusSession={onFocusSession}
             bgSessions={bgByPane.get(p.id)!}
             focused={p.id === focusedPaneId} onFocus={onFocus} onClose={onClose}
             stopCount={stopped[p.sessionId ?? ""] ?? 0} onStop={onStop}
-            dragging={drag?.id === p.id} onDragStart={dragStart}
-            left={edge(c.x0, true)} right={edge(c.x1, false)} top={edge(c.y0, true)} bottom={edge(c.y1, false)} />
+            dragging={drag?.id === p.id} onDragStart={maxId ? undefined : dragStart}
+            maximized={max} hidden={!!maxId && !max} onToggleMax={panes.length > 1 ? onToggleMax : undefined}
+            left={max ? 0 : edge(c.x0, true)} right={max ? 0 : edge(c.x1, false)} top={max ? 0 : edge(c.y0, true)} bottom={max ? 0 : edge(c.y1, false)} />
         );
       })}
-      {colEdges.slice(1, -1).map((x, i) => <div key={`c${i}`} className="grid-resize col" style={{ left: `calc(${x * 100}% - 3px)` }} role="separator" aria-orientation="vertical" aria-label="Resize columns" onPointerDown={(e) => resize(e, null, i)} onDoubleClick={() => equal(null)} />)}
-      {layout.flatMap((_, ci) => rowEdges[ci].slice(1, -1).map((y, i) => <div key={`r${ci}.${i}`} className="grid-resize row" style={{ top: `calc(${y * 100}% - 3px)`, left: `${colEdges[ci] * 100}%`, right: `${(1 - colEdges[ci + 1]) * 100}%` }} role="separator" aria-orientation="horizontal" aria-label="Resize rows" onPointerDown={(e) => resize(e, ci, i)} onDoubleClick={() => equal(ci)} />))}
+      {!maxId && colEdges.slice(1, -1).map((x, i) => <div key={`c${i}`} className="grid-resize col" style={{ left: `calc(${x * 100}% - 3px)` }} role="separator" aria-orientation="vertical" aria-label="Resize columns" onPointerDown={(e) => resize(e, null, i)} onDoubleClick={() => equal(null)} />)}
+      {!maxId && layout.flatMap((_, ci) => rowEdges[ci].slice(1, -1).map((y, i) => <div key={`r${ci}.${i}`} className="grid-resize row" style={{ top: `calc(${y * 100}% - 3px)`, left: `${colEdges[ci] * 100}%`, right: `${(1 - colEdges[ci + 1]) * 100}%` }} role="separator" aria-orientation="horizontal" aria-label="Resize rows" onPointerDown={(e) => resize(e, ci, i)} onDoubleClick={() => equal(ci)} />))}
       {drag?.box && <div className="drop-zone" style={drag.box} />}
     </div>
   );

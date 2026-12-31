@@ -237,8 +237,16 @@ fn fill_git(info: &mut SessionInfo) {
     }
 }
 
+type Stamp = (Option<SystemTime>, u64);
+
+const HERMES_REFRESH_MS: u64 = 3000;
+
+fn stamp(path: &Path) -> Stamp {
+    std::fs::metadata(path).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0))
+}
+
 struct Cached {
-    key: (Option<SystemTime>, u64),
+    key: Stamp,
     info: Option<SessionInfo>,
 }
 
@@ -250,17 +258,25 @@ pub struct Poller {
     /// session id -> ms when the poller first saw it (0 = existed before the app looked)
     pub first_seen: HashMap<String, u64>,
     primed: bool,
+    /// state.db and its WAL as of the last refresh, and when that was
+    db_key: [Stamp; 2],
+    refreshed_ms: Option<u64>,
 }
 
 impl Poller {
     pub fn new(dir: PathBuf, db: PathBuf) -> Self {
-        Poller { dir, db, files: HashMap::new(), first_seen: HashMap::new(), primed: false }
+        Poller { dir, db, files: HashMap::new(), first_seen: HashMap::new(), primed: false, db_key: Default::default(), refreshed_ms: None }
     }
 
     /// Returns true when anything on disk changed since the last call.
     pub fn scan(&mut self, now_ms: u64) -> bool {
         let mut changed = false;
         let mut present = HashSet::new();
+        let mut read = HashSet::new();
+        // stamped before anything is read, so a write during this scan is seen by a later one
+        let mut wal = self.db.clone().into_os_string();
+        wal.push("-wal");
+        let db_key = [stamp(&self.db), stamp(Path::new(&wal))];
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -288,6 +304,7 @@ impl Poller {
                     fill_git(&mut i);
                     i
                 });
+                read.insert(name.clone());
                 self.files.insert(name, Cached { key, info });
                 changed = true;
             }
@@ -295,6 +312,23 @@ impl Poller {
         let before = self.files.len();
         self.files.retain(|k, _| present.contains(k));
         changed |= before != self.files.len();
+        // Hermes writes the final title after the last hook event, so a change to state.db alone re-enriches.
+        if db_key != self.db_key && self.refreshed_ms.is_none_or(|t| now_ms.saturating_sub(t) >= HERMES_REFRESH_MS) {
+            (self.db_key, self.refreshed_ms) = (db_key, Some(now_ms));
+            for (name, c) in &mut self.files {
+                let Some(info) = c.info.as_mut() else { continue };
+                if read.contains(name) || info.agent != "hermes" || (now_ms / 1000).saturating_sub(info.seen) > 3600 {
+                    continue;
+                }
+                let mut fresh = info.clone();
+                enrich(&self.db, &mut fresh);
+                fill_git(&mut fresh);
+                if fresh != *info {
+                    *info = fresh;
+                    changed = true;
+                }
+            }
+        }
         let first = if self.primed { now_ms } else { 0 };
         for c in self.files.values().filter_map(|c| c.info.as_ref()) {
             self.first_seen.entry(c.session_id.clone()).or_insert(first);
@@ -337,7 +371,8 @@ pub fn decorate(mut base: Vec<SessionInfo>, panes: &[PaneInfo]) -> Vec<SessionIn
                 s.cwd = p.cwd.clone();
             }
             s.repo_root = s.repo_root.take().or_else(|| p.repo_root.clone());
-            s.branch = s.branch.take().or_else(|| p.branch.clone());
+            // state.db holds the branch from session start; in the pane's own folder the live one is right
+            s.branch = if s.cwd == p.cwd && p.branch.is_some() { p.branch.clone() } else { s.branch.take().or_else(|| p.branch.clone()) };
             // no hook reports omp state, so an open imported one would otherwise read "Closed"
             if s.agent == "omp" && s.state == "closed" {
                 s.state = "plain".into();
@@ -477,6 +512,7 @@ pub fn start(app: AppHandle) {
         let mut poller = Poller::new(dir.clone(), crate::hermes::home().join("state.db"));
         let mut last_panes: Option<Vec<PaneInfo>> = None;
         let mut next_prune = 0;
+        let mut tick = 0u32;
         loop {
             let now = perch_hook::now();
             if now >= next_prune {
@@ -485,6 +521,11 @@ pub fn start(app: AppHandle) {
             }
             let changed = poller.scan(now_ms());
             let desk = app.state::<Desk>();
+            // about every 2s; a change shows up in the pane comparison below
+            if tick % 4 == 0 && desk.refresh_git() {
+                desk::emit_snapshot(&app);
+            }
+            tick = tick.wrapping_add(1);
             if changed || last_panes.as_ref() != Some(&desk.snapshot()) {
                 let base = poller.snapshot();
                 if desk.relink(&base, &poller.first_seen) {
@@ -669,6 +710,26 @@ mod tests {
     }
 
     #[test]
+    fn late_title_is_picked_up_throttled() {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("state.db");
+        make_db(&db, "a");
+        let dir = t.path().join("s");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("hermes-a.json"), state("a", "idle")).unwrap();
+        let mut p = Poller::new(dir, db.clone());
+        p.scan(10_000);
+        Connection::open(&db).unwrap().execute_batch("UPDATE sessions SET title = 'A much longer final title'").unwrap();
+        // the mtime alone may be too coarse to differ on some file systems
+        fs::File::options().write(true).open(&db).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
+        assert!(!p.scan(11_000), "throttled");
+        assert_eq!(p.snapshot()[0].title.as_deref(), Some("T"));
+        assert!(p.scan(13_000));
+        assert_eq!(p.snapshot()[0].title.as_deref(), Some("A much longer final title"));
+        assert!(!p.scan(17_000));
+    }
+
+    #[test]
     fn imported_files_and_open_omp() {
         let t = tempfile::tempdir().unwrap();
         let db = t.path().join("state.db");
@@ -775,6 +836,21 @@ mod tests {
         };
         let d = decorate(vec![s], &[pane]);
         assert_eq!((d[0].pane_id.as_deref(), d[0].cwd.as_str(), d[0].branch.as_deref()), (Some("p1"), "/c", Some("b")));
+    }
+
+    #[test]
+    fn decorate_prefers_the_live_branch_in_the_panes_folder() {
+        let mk = |id: &str, cwd: &str| {
+            let mut s = sess_for_test(id);
+            (s.cwd, s.branch) = (cwd.into(), Some("old".into()));
+            s
+        };
+        let pane = |id: &str, sid: &str| PaneInfo {
+            id: id.into(), agent: "hermes".into(), cwd: "/c".into(), repo_root: None, branch: Some("live".into()),
+            window: "main".into(), created_at: 0, session_id: Some(sid.into()), view: "tui".into(),
+        };
+        let d = decorate(vec![mk("same", "/c"), mk("moved", "/other")], &[pane("p1", "same"), pane("p2", "moved")]);
+        assert_eq!((d[0].branch.as_deref(), d[1].branch.as_deref()), (Some("live"), Some("old")));
     }
 
     #[test]

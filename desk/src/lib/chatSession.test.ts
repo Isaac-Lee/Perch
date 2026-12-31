@@ -4,7 +4,7 @@ import background from "./__fixtures__/background.jsonl?raw";
 import delegate from "./__fixtures__/delegate.jsonl?raw";
 import { RpcError } from "./gateway";
 import type { ChatItem } from "./chatSession";
-import { STUCK_MSG, annotateRows, forThisPane, pendingToQueued, WATCHDOG_MS, activityLabel, canSend, submitFailure, watchdogDue, whileRunning, chatReducer, forkBoundary, rewindFailure, rewindText, userActions, newUserRow, groupItems, staleRetry, initialChat, shouldAutoReconnect, toDirective, toModelProviders, transcriptToItems, type ChatAction } from "./chatSession";
+import { STUCK_MSG, atBottom, itemKey, keptAtts, startsTurn, stopPending, annotateRows, forThisPane, pendingToQueued, WATCHDOG_MS, activityLabel, canSend, submitFailure, watchdogDue, whileRunning, chatReducer, forkBoundary, rewindFailure, rewindText, userActions, newUserRow, groupItems, staleRetry, initialChat, shouldAutoReconnect, toDirective, toModelProviders, transcriptToItems, type ChatAction } from "./chatSession";
 
 const ev = (type: string, payload: object = {}): ChatAction => ({ t: "event", ev: { type, payload } });
 
@@ -956,5 +956,99 @@ describe("todos", () => {
     const c = chatReducer(s, { t: "snapshot", snap: { session_id: "a" } });
     expect(c.todos).toEqual([]);
     expect(c.todoRev).toBe(0);
+  });
+});
+
+describe("stop check", () => {
+  it("concerns only the turn that was stopped", () => {
+    expect(stopPending(2, 2, true)).toBe(true);
+    expect(stopPending(2, 3, true)).toBe(false); // a new turn began meanwhile
+    expect(stopPending(2, 2, false)).toBe(false);
+  });
+  it("is not ended by a message queued behind the running turn", () => {
+    expect(startsTurn(undefined, false)).toBe(true);
+    expect(startsTurn("q1", true)).toBe(false);
+    expect(startsTurn("q1", false)).toBe(false);
+    expect(startsTurn(undefined, true)).toBe(false); // a slash command's message while running
+  });
+});
+
+describe("slash bubbles", () => {
+  it("keep the live transcript through the post-turn resync", () => {
+    const send = (id: string, text: string, p: object) => ({ t: "userSent", id, text, ...p }) as ChatAction;
+    let s = chatReducer(initialChat, { t: "snapshot", snap: { session_id: "s", display_messages: [] } });
+    s = chatReducer(s, send("u1", "/help", { local: true }));
+    s = chatReducer(s, { t: "system", text: "help output" });
+    s = chatReducer(s, send("u2", "/background job", { local: true }));
+    s = chatReducer(s, { t: "background", taskId: "b1", text: "job" });
+    s = chatReducer(s, ev("background.complete", { task_id: "b1", text: "job result" }));
+    s = chatReducer(s, send("u3", "hello", { submissionId: "q", at: 1 }));
+    s = chatReducer(s, ev("tool.start", { tool_id: "d1", name: "delegate_task" }));
+    s = chatReducer(s, ev("subagent.start", { subagent_id: "c1" }));
+    s = chatReducer(s, ev("message.complete", { text: "answer" }));
+    expect(userActions(s, s.items[0]).show).toBe(false); // no row to rewind to
+    const rows = [{ role: "user", text: "hello", row_id: 1 }, { role: "assistant", text: "answer", row_id: 2 }];
+    const n = chatReducer(s, { t: "snapshot", snap: { session_id: "s", display_messages: rows }, keepLocal: true });
+    expect(n.items.map((i) => i.id)).toEqual(s.items.map((i) => i.id));
+    expect(n.items.find((i) => i.id === "u3")).toMatchObject({ rowId: 1 });
+    expect(n.items.find((i) => i.kind === "background")).toMatchObject({ result: "job result" });
+    // the safety net: a replace (rows do not line up) still keeps finished background results
+    const r = chatReducer(s, { t: "snapshot", snap: { session_id: "s", display_messages: [{ role: "user", text: "other", row_id: 9 }] }, keepLocal: true });
+    expect(r.items.find((i) => i.kind === "background")).toMatchObject({ result: "job result" });
+  });
+  it("a slash command Hermes did store takes its row and gets actions", () => {
+    const s = chatReducer(initialChat, { t: "userSent", id: "u1", text: "/skill go", local: true });
+    const [i] = annotateRows(s.items, [{ role: "user", text: "/skill go", row_id: 3, display_kind: "skill_invocation" }])!;
+    expect(i).toMatchObject({ rowId: 3 });
+    expect(userActions({ running: false, queued: [], rowIds: true }, i).show).toBe(true);
+    expect(annotateRows(s.items, [{ role: "user", text: "x", row_id: 3 }])).toBeNull(); // a row nobody takes
+  });
+});
+
+describe("returned images", () => {
+  it("become kept attachments, with or without text", () => {
+    let s = chatReducer(initialChat, { t: "queued", id: "q1", text: "", images: ["/a/b.jpg"] });
+    expect(keptAtts(s.queued[0].images)).toEqual([{ path: "/a/b.jpg", mime: "image/jpeg", kept: true }]);
+    expect(keptAtts([{ path: "/c", mime: "image/webp" }])).toEqual([{ path: "/c", mime: "image/webp", kept: true }]);
+    expect(keptAtts(undefined)).toEqual([]);
+  });
+});
+
+describe("bubble key and id", () => {
+  it("the key survives the saved row id, but not a full replace", () => {
+    const s = chatReducer(initialChat, { t: "userSent", id: "u1", text: "a", submissionId: "q" });
+    const rows = [{ role: "user", text: "a", row_id: 1 }];
+    expect(itemKey(annotateRows(s.items, rows)![0])).toBe(itemKey(s.items[0]));
+    expect(itemKey(transcriptToItems(rows)[0])).not.toBe(itemKey(s.items[0]));
+  });
+  it("the key survives a full replace of the saved row, and only of that row", () => {
+    const sent = chatReducer(initialChat, { t: "userSent", id: "u1", text: "a", submissionId: "q" });
+    const rows = [{ role: "user", text: "a", row_id: 1 }, { role: "user", text: "b", row_id: 2 }];
+    const saved = chatReducer(sent, { t: "snapshot", snap: { session_id: "s", display_messages: rows.slice(0, 1) }, keepLocal: true });
+    const replaced = chatReducer(saved, { t: "snapshot", snap: { session_id: "s", display_messages: rows, pending: [{ input_id: "q", admission_id: "x", status: "started", steering: true, text: "a" }] } });
+    expect(itemKey(saved.items[0])).toBe(itemKey(sent.items[0]));
+    expect(itemKey(replaced.items[0])).toBe(itemKey(sent.items[0]));
+    expect(itemKey(replaced.items[1])).not.toBe(itemKey(sent.items[0]));
+    expect(replaced.queued).toEqual([]); // still listed as steering, already a bubble
+  });
+  it("a queued message's bubble id comes from its submission, so it stays unique across a rewind", () => {
+    const bubble = (s: typeof initialChat, id: string) => chatReducer(chatReducer(s, { t: "queued", id, text: "x" }), { t: "steered", id });
+    let s = bubble(bubble(initialChat, "q1"), "q2");
+    s = { ...s, items: s.items.slice(1) }; // the list got shorter
+    s = bubble(s, "q3");
+    expect(s.items.map((i) => i.id)).toEqual(["uq2", "uq3"]);
+  });
+});
+
+describe("turn warning and scroll end", () => {
+  it("message.complete shows p.warning after the answer", () => {
+    const s = chatReducer(initialChat, ev("message.complete", { text: "A", warning: "careful" }));
+    expect(s.items.map((i) => i.kind)).toEqual(["assistant", "system"]);
+    expect(s.items[1]).toMatchObject({ text: "careful" });
+    expect(chatReducer(initialChat, ev("message.complete", { text: "A", warning: "" })).items).toHaveLength(1);
+  });
+  it("atBottom allows 40 px", () => {
+    expect(atBottom(1000, 460, 500)).toBe(true);
+    expect(atBottom(1000, 459, 500)).toBe(false);
   });
 });
