@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown, boxify, parseBlocks, realign, tidyArt } from "./markdown";
 
@@ -156,5 +156,47 @@ describe("markdown", () => {
     const u = md("```\n" + j + "\n```");
     expect(u).toContain("\n  ");
     expect(u).toContain("hljs-attr");
+  });
+  it("a one-line triple-backtick span is inline code, not a fence", () => {
+    const t = "```npm test```\n## H\n- a";
+    expect(parseBlocks(t).map((b) => b.t)).toEqual(["p", "h", "list"]);
+    expect(md(t)).toContain("<code>npm test</code>");
+  });
+  it("links: balanced label, parentheses in the url, quoted title", () => {
+    const a = md("see [1] and [docs](https://x.io/a)");
+    expect(a).toContain('see [1] and <a href="https://x.io/a">docs</a>');
+    expect(md("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toContain('<a href="https://en.wikipedia.org/wiki/Foo_(bar)">w</a>');
+    expect(md('[a](https://x.io "T")')).toContain('<a href="https://x.io">a</a>');
+    expect(md("[f](C:/My Files/a.txt)")).toContain("<span>f</span>");
+    expect(() => md("[".repeat(20000) + "[a](".repeat(5000))).not.toThrow();
+  });
+  it("links: a bracketed label ends the link once", () => {
+    // the failure is an endless loop, which no test timeout can stop: cap the regex calls instead
+    const exec = RegExp.prototype.exec;
+    let n = 0;
+    const spy = vi.spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, s: string) {
+      if (++n > 10000) throw new Error("inline() is looping");
+      return exec.call(this, s);
+    });
+    try {
+      expect(md("see [[1]](https://x.io/a) end")).toContain('see <a href="https://x.io/a">[1]</a> end</p>');
+    } finally { spy.mockRestore(); }
+  });
+  it("links: no link inside a link label", () => {
+    expect(md("[![Build](https://img.io/b.svg)](https://github.com/x)")).toContain('<p><a href="https://github.com/x">!<span>Build</span></a></p>');
+    expect(md("[https://a.io](https://b.io)")).toContain('<p><a href="https://b.io">https://a.io</a></p>');
+    expect(md("[**see https://a.io**](https://b.io)")).toContain('<p><a href="https://b.io"><strong>see https://a.io</strong></a></p>');
+  });
+  it("links: brackets inside code spans do not count", () => {
+    expect(md("[`arr[`](https://x.io/a)")).toContain('<a href="https://x.io/a"><code>arr[</code></a>');
+    expect(md("[`a]`](https://x.io/a)")).toContain('<a href="https://x.io/a"><code>a]</code></a>');
+    expect(md("[``a]`b``](https://x.io/a)")).toContain('<a href="https://x.io/a"><code>a]`b</code></a>');
+    expect(md("\\`[a](https://x.io/a)\\`")).toContain('<a href="https://x.io/a">a</a>'); // escaped backticks open no span
+  });
+  it("links: long unmatched brackets and backticks stay fast", () => {
+    const t0 = performance.now();
+    md("[".repeat(20000) + "`".repeat(20000));
+    md("[` ".repeat(20000));
+    expect(performance.now() - t0).toBeLessThan(2000);
   });
 });

@@ -78,7 +78,10 @@ export function useMockDesk(_hermesView?: PaneView) {
     setFocused(id);
   }, [sessions, addPaneFor]);
 
-  const addPane = useCallback((agent: AgentKind, cwd: string, _view?: PaneView) => setFocused(addPaneFor(agent, cwd, null)), [addPaneFor]);
+  const addPane = useCallback((agent: AgentKind, cwd: string, _view?: PaneView) => { setFocused(addPaneFor(agent, cwd, null)); return Promise.resolve(true); }, [addPaneFor]);
+  const resume = useCallback((agent: AgentKind, cwd: string, sessionId: string) => {
+    setFocused(panes.find((p) => p.sessionId === sessionId)?.id ?? addPaneFor(agent, cwd, sessionId));
+  }, [panes, addPaneFor]);
 
   const closePane = useCallback((paneId: string) => {
     setPanes((p) => p.filter((x) => x.id !== paneId));
@@ -100,5 +103,5 @@ export function useMockDesk(_hermesView?: PaneView) {
     setStopped((m) => ({ ...m, [sessionId]: (m[sessionId] ?? 0) + 1 }));
   }, []);
 
-  return { now, restored: true, sessions, panes, focusedPaneId, focusPane: setFocused, focusSession, addPane, closePane, approve, stop, fork: useCallback((_sessionId: string) => {}, []), stopped };
+  return { now, restored: true, sessions, panes, focusedPaneId, focusPane: setFocused, focusSession, resume, openError: null as string | null, dismissError: useCallback(() => {}, []), addPane, closePane, approve, stop, fork: useCallback((_sessionId: string) => {}, []), stopped };
 }

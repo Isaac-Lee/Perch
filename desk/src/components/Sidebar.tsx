@@ -20,10 +20,10 @@ import { formatShortcut } from "../lib/shortcuts";
 
 const hiddenIn = (archived: Set<string>, s: Session) => !s.paneId && archived.has(s.sessionId);
 
-export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, onApprove, onStop, onFork, onClosePane, onCollapse, onUsage, onNew, newSession, width, onResize }: {
+export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, onApprove, onStop, onFork, onClosePane, onCollapse, onUsage, onNew, newSession, width, onResize, onSearchEscape }: {
   sessions: Session[]; panes: Pane[]; now: number; focusedPaneId: string | null;
   onFocus: (id: string) => void; onApprove: (id: string, allow: boolean) => void; onStop: (id: string) => void; onFork: (id: string) => void; onClosePane: (paneId: string) => void; onCollapse: () => void; onUsage: () => void; onNew: (cwd: string) => void; newSession: React.ReactNode;
-  width: number; onResize: (w: number) => void;
+  width: number; onResize: (w: number) => void; onSearchEscape?: () => void;
 }) {
   // An archived session stays hidden until it gets an open pane again (resumed).
   // Stored settings are shared with other windows: read them live, and change them from the stored value.
@@ -118,11 +118,6 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
     return () => { el.removeEventListener("scroll", calc); ro.disconnect(); };
   }, []);
   const focusedSession = panes.find((p) => p.id === focusedPaneId)?.sessionId;
-  useEffect(() => { // a result is read once its pane has focus
-    const s = focusedSession ? sessions.find((x) => x.sessionId === focusedSession) : undefined;
-    if (s && isUnread(s, readAt, now)) markSeen(s.sessionId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusedSession, now, sessions]);
   const live = allGroups.flatMap((g) => g.sessions);
   const working = live.filter((s) => ["running", "thinking", "tool"].includes(displayState(s, now))).length;
   const mine = live.filter((s) => waitingOnYou(s, now)).length;
@@ -165,7 +160,7 @@ export default function Sidebar({ sessions, panes, now, focusedPaneId, onFocus, 
             <Search size={16} strokeWidth={1.5} />
             <input id="session-search" placeholder="Search" aria-label="Search sessions" value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} />
+              onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); onSearchEscape?.(); } }} />
             {query ? <button className="icon-btn" aria-label="Clear search" onClick={() => setQuery("")}><X size={14} strokeWidth={1.5} /></button> : <kbd>{formatShortcut("search")}</kbd>}
           </label>
           {isTauri && <ImportDialog sessions={sessions} now={min} />}

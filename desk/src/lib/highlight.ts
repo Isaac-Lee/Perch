@@ -11,6 +11,9 @@ const AUTO = ["typescript", "javascript", "python", "json", "bash", "xml", "rust
 const MIN_RELEVANCE = 10; // probed: prose/log/tree score <= 5, multi-line real snippets >= 11; short snippets stay plain on purpose
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 
+/** A block still streaming with no language is shown plain: detection would rerun on every delta and flip. It runs once the fence closes. */
+export const codeLang = (lang: string, open: boolean) => lang || (open ? "text" : "");
+
 export function highlight(lang: string, text: string): { html: string; lang: string } {
   const plain = { html: esc(text), lang: "" };
   const l = lang.trim().toLowerCase();

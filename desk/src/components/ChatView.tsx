@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { promptHistory } from "../lib/composer";
-import { groupItems, useChatSession, userActions } from "../lib/chatSession";
+import { atBottom, groupItems, itemKey, useChatSession, userActions } from "../lib/chatSession";
+import { ArrowDown } from "lucide-react";
 import { onChatApprove, onChatFork, onChatStop } from "../lib/backend";
 import ChatComposer from "./ChatComposer";
 import ChatPrompt from "./ChatPrompt";
@@ -38,6 +39,23 @@ export default function ChatView({ paneId, cwd, sessionId, focused, session }: {
   const stick = useRef(true);
   const toBottom = () => { const el = scrollRef.current; if (el) el.scrollTop = el.scrollHeight; };
   useLayoutEffect(() => { if (stick.current) toBottom(); }, [state.items, state.conn, state.prompts, state.running]);
+  const [away, setAway] = useState(false); // scrolled up: offer the way back
+  const follow = (el: HTMLElement) => { const b = atBottom(el.scrollHeight, el.scrollTop, el.clientHeight); stick.current = b; setAway(!b);
+    // While following, scroll anchoring must be off: in Chromium it moves scrollTop on a reflow, and that scroll event would unstick before the ResizeObserver runs.
+    el.style.overflowAnchor = b ? "none" : "";
+  };
+  // A resize or content growth fires no scroll event. While following, a narrower or shorter pane leaves the end out of view: go back to it.
+  // Content growth alone (an opened tool or thought row) must not jump.
+  // While scrolled up, shrunk content or a taller pane can leave nothing to scroll: drop the jump button.
+  // The pane is watched by border box: a classic scrollbar appearing narrows the content box without any resize.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => { if (stick.current && entries.some((e) => e.target === el)) toBottom(); else if (atBottom(el.scrollHeight, el.scrollTop, el.clientHeight)) follow(el); });
+    ro.observe(el, { box: "border-box" });
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Sidebar buttons arrive as Tauri events; the ref keeps the listeners on the latest state without resubscribing.
   const live = useRef({ state, stop, forkEnd, answerApproval });
   live.current = { state, stop, forkEnd, answerApproval };
@@ -75,11 +93,10 @@ export default function ChatView({ paneId, cwd, sessionId, focused, session }: {
   const down = state.conn === "error" || state.conn === "closed";
   return (
     <div className="chat">
-      <div className="chat-scroll" ref={scrollRef} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 40; }}>
+      <div className="chat-scroll" ref={scrollRef} onScroll={(e) => follow(e.currentTarget)}>
         <div className="chat-col">
           {state.items.length === 0 && state.conn === "ready" && <div className="chat-empty">메시지를 입력해 대화를 시작하세요</div>}
-          {/* user rows keyed by their Hermes row: a re-indexed transcript (or a newly saved row) remounts the bubble, so an open editor never binds to another message */}
-          {grouped.map((i) => <ChatMessage key={i.kind === "user" && i.rowId !== undefined ? `row${i.rowId}` : i.id} item={i} subagents={state.subagents} actions={actions.get(i.id)} />)}
+          {grouped.map((i) => <ChatMessage key={itemKey(i)} item={i} subagents={state.subagents} actions={actions.get(i.id)} />)}
           {state.running && <ChatLive state={state} session={session} />}
           {state.prompts.map((p) => <ChatPrompt key={p.promptId} prompt={p} onApproval={(c) => answerApproval(p.promptId, c)} onClarify={(a) => answerClarify(p.promptId, a)} />)}
           {down && retrying && <div className="chat-status">다시 연결하는 중…</div>}
@@ -87,6 +104,7 @@ export default function ChatView({ paneId, cwd, sessionId, focused, session }: {
           {state.conn === "connecting" && <div className="chat-status">연결 중…</div>}
         </div>
       </div>
+      {away && <div className="chat-jump"><button className="btn" onClick={() => { stick.current = true; setAway(false); toBottom(); }}><ArrowDown size={13} strokeWidth={1.75} />{state.prompts.length ? "답변 필요" : "최신 대화로"}</button></div>}
       {state.todos.some((t) => t.status !== "done") && <ChatTodos todos={state.todos} />}
       {state.queued.length > 0 && <ChatQueue queued={state.queued} onSendNow={sendNow} onCancel={cancelQueued} />}
       <ChatComposer model={state.model ?? undefined} effort={state.effort ?? undefined} draft={draft} onDraftReplaced={(old) => setExtra((e) => [old, ...e])} history={history} running={state.running} disabled={state.conn !== "ready"} focused={focused} onSend={(t, a) => { stick.current = true; send(t, a); }} onStop={stop} onAttach={attachImage} onListModels={listModels} onSetModel={setModel} onSetEffort={setEffort} onCompleteSlash={completeSlash} />

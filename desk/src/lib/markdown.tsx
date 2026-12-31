@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { highlight } from "./highlight";
+import { codeLang, highlight } from "./highlight";
 import { prettify } from "./prettify";
 import { cleanUrl } from "./url";
 import LinkMenu, { type LinkMenuState } from "../components/LinkMenu";
@@ -11,7 +11,7 @@ export type Block =
   | { t: "quote"; children: Block[] } | { t: "hr" }
   | { t: "table"; head: string[]; rows: string[][]; align?: string[] };
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
+const FENCE = /^\s{0,3}(`{3,}(?![^`]*`)|~{3,})\s*([^\s`]*)/; // ```x``` on one line is inline code, as in mdEdit
 const closes = (l: string, ch: string, len: number) => new RegExp(`^\\s{0,3}${ch}{${len},}\\s*$`).test(l);
 const BOX = /[─-╿]/;
 const ASCII_BORDER = /^\s*\+[-=]{2,}[-=+\s]*\+\s*$/; // +-----+   +----+
@@ -212,11 +212,32 @@ function link(url: string, label: ReactNode, key: number, onLink: OnLink) {
   return <a key={key} href={url} onClick={(e) => { e.preventDefault(); onLink(url); }}>{label}</a>;
 }
 
+/** '[' index -> index of its balanced ']'. One pass, so many unmatched brackets stay linear. Brackets inside code spans do not count, as in inline(). */
+function brackets(s: string): Map<number, number> {
+  const open: number[] = [], out = new Map<number, number>();
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "\\" && has("[]`\\", s[i + 1] ?? "")) i++;
+    else if (s[i] === "`") {
+      let n = 1;
+      while (s[i + n] === "`") n++;
+      const e = s.indexOf("`".repeat(n), i + n);
+      i = (e < 0 ? i : e) + n - 1;
+    }
+    else if (s[i] === "[") open.push(i);
+    else if (s[i] === "]" && open.length) out.set(open.pop()!, i);
+  }
+  return out;
+}
+// "(url)" or '(url "title")'; the url may hold one level of parentheses
+const TARGET = /\(((?:[^()]|\([^()]*\))*)\)/y;
+
 // ponytail: unmatched markers rescan with indexOf, so worst case is quadratic on pathological input.
-function inline(s: string, onLink: OnLink): ReactNode[] {
+// No `onLink` = inside a link label: links and autolinks there render as plain text (an <a> cannot hold an <a>).
+function inline(s: string, onLink?: OnLink): ReactNode[] {
   const out: ReactNode[] = [];
   let buf = "";
   let i = 0;
+  let pairs: Map<number, number> | undefined;
   const flush = () => { if (buf) { out.push(buf); buf = ""; } };
   const push = (n: ReactNode) => { flush(); out.push(n); };
   while (i < s.length) {
@@ -247,14 +268,16 @@ function inline(s: string, onLink: OnLink): ReactNode[] {
       const br = /^<br\s*\/?>/i.exec(s.slice(i, i + 8));
       if (br) { buf += "\n"; i += br[0].length; continue; }
     } else if (c === "[") {
-      const e = s.indexOf("](", i + 1);
-      const close = e > 0 ? s.indexOf(")", e + 2) : -1;
-      if (e > 0 && close > 0 && !s.slice(i + 1, e).includes("\n")) {
+      const e = (pairs ??= brackets(s)).get(i);
+      TARGET.lastIndex = (e ?? -1) + 1;
+      const m = e === undefined ? null : TARGET.exec(s);
+      if (m && !s.slice(i + 1, e).includes("\n")) {
         const label = s.slice(i + 1, e);
-        const url = s.slice(e + 2, close).trim();
+        const url = m[1].trim().replace(/\s+("[^"]*"|'[^']*')$/, "");
+        const end = TARGET.lastIndex; // read before recursing: TARGET is shared
         // non-http(s) targets (javascript:, file:, data:) are never emitted; only the label text stays
-        push(/^https?:\/\/\S+$/i.test(url) ? link(url, inline(label, onLink), k, onLink) : <span key={k}>{label}</span>);
-        i = close + 1;
+        push(!/^https?:\/\/\S+$/i.test(url) ? <span key={k}>{label}</span> : onLink ? link(url, inline(label), k, onLink) : <span key={k}>{inline(label)}</span>);
+        i = end;
         continue;
       }
     } else if (c === "*" && s[i + 1] === "*" && s[i + 2] === "*" && s.indexOf("***", i + 3) > i + 3) {
@@ -269,7 +292,7 @@ function inline(s: string, onLink: OnLink): ReactNode[] {
     } else if ((c === "*" || c === "_") && s[i + 1] !== " " && !(c === "_" && isAlnum(s[i - 1]))) {
       const e = s.indexOf(c, i + 1);
       if (e > i + 1 && !(c === "_" && isAlnum(s[e + 1]))) { push(<em key={k}>{inline(s.slice(i + 1, e), onLink)}</em>); i = e + 1; continue; }
-    } else if (c === "h" && !isAlnum(s[i - 1])) {
+    } else if (c === "h" && onLink && !isAlnum(s[i - 1])) {
       const m = /^https?:\/\/[^\s<>]+/i.exec(s.slice(i, i + 2048));
       if (m) {
         const url = cleanUrl(m[0]);
@@ -286,13 +309,8 @@ function inline(s: string, onLink: OnLink): ReactNode[] {
 // __bold__ only at word boundaries, so snake__case__name stays literal
 const boldEnd = (s: string, i: number) => { const e = isAlnum(s[i - 1]) ? -1 : s.indexOf("__", i + 2); return e > i + 2 && !isAlnum(s[e + 2]) ? e : -1; };
 
-function CodeBlock({ lang, text, open }: { lang: string; text: string; open: boolean }) {
-  const shown = useMemo(() => (/^(text|txt|plain|ascii)?$/i.test(lang) ? tidyArt(text) : text), [lang, text]);
-  const hl = useMemo(() => {
-    if (isArt(shown)) return highlight("text", shown);
-    const p = open ? shown : prettify(lang, shown);
-    return highlight(lang || (p === shown ? "" : p.trimStart()[0] === "<" ? "xml" : "json"), p); // prettify only changes JSON/markup
-  }, [lang, shown, open]);
+/** Copy button state: `done` for 1.5 s after the clipboard took `text`. */
+export function useCopy(text: string): [boolean, () => void] {
   const [done, setDone] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -301,6 +319,17 @@ function CodeBlock({ lang, text, open }: { lang: string; text: string; open: boo
       void navigator.clipboard.writeText(text).then(() => { setDone(true); clearTimeout(timer.current); timer.current = window.setTimeout(() => setDone(false), 1500); }, () => {});
     } catch { /* no clipboard */ }
   };
+  return [done, copy];
+}
+
+function CodeBlock({ lang, text, open }: { lang: string; text: string; open: boolean }) {
+  const shown = useMemo(() => (/^(text|txt|plain|ascii)?$/i.test(lang) ? tidyArt(text) : text), [lang, text]);
+  const hl = useMemo(() => {
+    if (isArt(shown)) return highlight("text", shown);
+    const p = open ? shown : prettify(lang, shown);
+    return highlight(codeLang(lang, open) || (p === shown ? "" : p.trimStart()[0] === "<" ? "xml" : "json"), p); // prettify only changes JSON/markup
+  }, [lang, shown, open]);
+  const [done, copy] = useCopy(text);
   return (
     <div className="md-code">
       <div className="md-code-head">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { highlight } from "./highlight";
+import { codeLang, highlight } from "./highlight";
 
 const plainOf = (h: string) => h.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 const JS = "import fs from 'fs';\nconst data = fs.readFileSync('a.txt', 'utf8');\nasync function main() {\n  const r = await fetch(url);\n  console.log(await r.json());\n}\nmain();";
@@ -70,4 +70,10 @@ describe("highlight", () => {
     expect(highlight("", "")).toEqual({ html: "", lang: "" });
     expect(highlight("ts", "").html).toBe("");
   });
+});
+
+it("an open block without a language is not auto-detected", () => {
+  expect(codeLang("", true)).toBe("text");
+  expect(codeLang("", false)).toBe("");
+  expect(codeLang("py", true)).toBe("py");
 });

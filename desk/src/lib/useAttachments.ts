@@ -22,6 +22,8 @@ export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Pr
   const remove = (a: Attachment) => { revoke([a]); setAtts((l) => l.filter((x) => x !== a)); };
   /** Replaces the list (revoking old previews); keep=true when the old entries were just handed on. */
   const reset = (next: Omit<Attachment, "key">[] = [], keep = false) => { if (!keep) revoke(live.current); gen.current++; setUploading(0); setFiles([]); setAtts(next.map((a) => ({ ...a, key: `k${seq.current++}` }))); setErr(null); };
+  /** Adds images already on the gateway (a returned message) after whatever is attached. */
+  const append = (next: Omit<Attachment, "key">[]) => { const add = next.map((a) => ({ ...a, key: `k${seq.current++}` })); setAtts((l) => [...l, ...add]); };
   const addFiles = (files: File[]) => Promise.all(files.map(async (f) => {
     const g = gen.current;
     setUploading((n) => n + 1);
@@ -87,5 +89,5 @@ export function useAttachments(onAttach: (bytes: Uint8Array, mime: string) => Pr
     addFiles(Array.from(e.target.files ?? []));
     e.target.value = ""; // the same file can be chosen twice
   };
-  return { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, addFiles, onPaste, onPick, dropping };
+  return { atts, files, setFiles, addPaths, uploading, err, setErr, remove, reset, append, addFiles, onPaste, onPick, dropping };
 }

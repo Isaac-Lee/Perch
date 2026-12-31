@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { chatClose, chatConnect, chatSend, paneCreate, paneSetSession, readImage, sessionForceIdle } from "./backend";
-import { BLOCKED_SLASH, imageExt, isSlashCommand, parseModelArg, parseSlash, toBase64 } from "./composer";
+import { BLOCKED_SLASH, imageExt, imageMime, isSlashCommand, parseModelArg, parseSlash, toBase64 } from "./composer";
 import { FOCUS_PANE_EVENT, setPrefill, takePrefill } from "./forkPrefill";
 import { createRpc, RpcError, type Rpc } from "./gateway";
 import { dropDraft, eventAnswer, type Answers, type ClarifyQuestion } from "./clarify";
@@ -13,7 +13,7 @@ import type { Todo } from "./types";
 /** `kept`: an image of an earlier message, whose gateway path is gone: re-upload before use. */
 export type Att = { path: string; mime: string; kept?: boolean };
 export type ChatItem =
-  | { kind: "user"; id: string; text: string; images?: string[]; /** id sent as prompt.submit submission_id (idle path): its pending row is this bubble */ submissionId?: string; /** its own Hermes row (display_messages row_id) */ rowId?: number; /** nearest earlier row with a row_id, any role */ prevRowId?: number }
+  | { kind: "user"; id: string; text: string; images?: string[]; /** id sent as prompt.submit submission_id (idle path): its pending row is this bubble */ submissionId?: string; /** its own Hermes row (display_messages row_id) */ rowId?: number; /** nearest earlier row with a row_id, any role */ prevRowId?: number; /** typed slash command: Hermes may store no row for it */ local?: boolean }
   | { kind: "assistant"; id: string; text: string; streaming: boolean }
   | { kind: "thought"; id: string; text: string; streaming: boolean; startedAt?: number; durationS?: number }
   | {
@@ -69,7 +69,7 @@ export type ChatAction =
   | { t: "steering"; id: string; on: boolean; handoff?: boolean }
   /** a handoff entry's text was delivered to the running turn: it becomes a user bubble */
   | { t: "steered"; id: string }
-  | { t: "userSent"; id: string; text: string; images?: string[]; submissionId?: string; /** set for a real prompt (not a slash command): starts the turn clock at once */ at?: number }
+  | { t: "userSent"; id: string; text: string; images?: string[]; submissionId?: string; local?: boolean; /** set for a real prompt (not a slash command): starts the turn clock at once */ at?: number }
   | { t: "event"; ev: GatewayEvent; at?: number };
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -153,7 +153,7 @@ export const FORK_BUSY = "작업이 끝난 뒤에 포크할 수 있습니다";
 export type UserActionState = { show: boolean; enabled: boolean; reason?: string; /** fork button */ fork: boolean; forkReason?: string; /** running or queued: rewind/edit stop the work first */ busy: boolean };
 /** Rewind/edit work while busy (Perch stops the session first, even for a bubble with no row id yet); fork needs an idle session. */
 export function userActions(s: Pick<ChatState, "running" | "queued" | "rowIds">, item: ChatItem): UserActionState {
-  if (item.kind !== "user" || !s.rowIds) return { show: false, enabled: false, fork: false, busy: false };
+  if (item.kind !== "user" || !s.rowIds || item.local) return { show: false, enabled: false, fork: false, busy: false };
   if (s.running || s.queued.length > 0) return { show: true, enabled: true, fork: false, forkReason: FORK_BUSY, busy: true };
   if (item.rowId === undefined) return { show: true, enabled: false, reason: "저장되는 중", fork: false, forkReason: "저장되는 중", busy: false };
   return { show: true, enabled: true, fork: true, busy: false };
@@ -196,7 +196,7 @@ export const pendingToQueued = (pending: unknown): QueuedMsg[] => waitingRows(pe
 function leave(s: ChatState, gone: QueuedMsg[]): ChatState {
   if (!gone.length) return s;
   const items = [...settle(s.items)];
-  for (const q of gone) items.push({ kind: "user", id: `u${items.length}`, text: q.text, images: q.images, submissionId: q.id }); // submissionId: reconcileQueue must not re-adopt the row the gateway still lists (steering) until the turn ends
+  for (const q of gone) items.push({ kind: "user", id: `u${q.id}`, text: q.text, images: q.images, submissionId: q.id }); // submissionId: reconcileQueue must not re-adopt the row the gateway still lists (steering) until the turn ends
   return { ...s, queued: s.queued.filter((q) => !gone.includes(q)), items };
 }
 /** session.info `pending` is the full queue: match local entries, bubble the ones that left it, adopt foreign rows. */
@@ -217,19 +217,24 @@ const addPrompt = (s: ChatState, pr: ChatPrompt | null): ChatState =>
 const dropPrompt = (s: ChatState, id: string): ChatState =>
   s.prompts.some((x) => x.promptId === id) ? { ...s, prompts: s.prompts.filter((x) => x.promptId !== id) } : s;
 
-/** Live items with row ids copied from a snapshot's user rows, matched one to one in order by shown text; null when they do not line up. Other items stay as they are. */
+/** Live items with row ids copied from a snapshot's user rows, matched in order by shown text; null when they do not line up. A `local` bubble
+ *  (slash command) may have no row and stays as it is; every snapshot row must be taken. Other items stay as they are. */
 export function annotateRows(items: ChatItem[], rows: unknown): ChatItem[] | null {
   if (!Array.isArray(rows)) return null;
   const snap = transcriptToItems(rows, true).filter((i): i is Extract<ChatItem, { kind: "user" }> => i.kind === "user");
-  const live = items.flatMap((i, k) => (i.kind === "user" ? [k] : []));
-  if (live.length !== snap.length) return null;
   const out = [...items];
-  for (let j = 0; j < live.length; j++) {
-    const i = items[live[j]] as Extract<ChatItem, { kind: "user" }>, r = snap[j];
-    if (i.text.trim() !== r.text.trim() || r.rowId === undefined || (i.rowId !== undefined && i.rowId !== r.rowId)) return null;
-    if (i.rowId !== r.rowId || i.prevRowId !== r.prevRowId) out[live[j]] = { ...i, rowId: r.rowId, ...(r.prevRowId !== undefined ? { prevRowId: r.prevRowId } : {}) };
+  let j = 0;
+  for (let k = 0; k < items.length; k++) {
+    const i = items[k], r = snap[j];
+    if (i.kind !== "user") continue;
+    if (!r || r.rowId === undefined || i.text.trim() !== r.text.trim() || (i.rowId !== undefined && i.rowId !== r.rowId)) {
+      if (i.local) continue;
+      return null;
+    }
+    j++;
+    if (i.local || i.rowId !== r.rowId || i.prevRowId !== r.prevRowId) out[k] = { ...i, local: undefined, rowId: r.rowId, ...(r.prevRowId !== undefined ? { prevRowId: r.prevRowId } : {}) };
   }
-  return out;
+  return j === snap.length ? out : null;
 }
 
 const snapshotPrompts = (snap: any): ChatPrompt[] => [
@@ -246,11 +251,16 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
         ...s, items: ann, rowIds: true, revision: typeof a.snap.revision === "number" ? a.snap.revision : s.revision,
         executionGeneration: typeof a.snap.execution_generation === "number" ? a.snap.execution_generation : s.executionGeneration,
       };
+      // rebuilt user rows keep their submissionId: it is their React key (itemKey), so an open editor survives a reconnect
+      const subs = new Map(s.items.flatMap((i) => (i.kind === "user" && i.rowId !== undefined && i.submissionId ? [[i.rowId, i.submissionId] as const] : [])));
+      const rebuilt = transcriptToItems(a.snap.display_messages ?? a.snap.messages ?? [], Array.isArray(a.snap.display_messages))
+        .map((i) => (i.kind === "user" && i.rowId !== undefined && subs.has(i.rowId) ? { ...i, submissionId: subs.get(i.rowId) } : i));
+      const shown = new Set(rebuilt.map((i) => (i.kind === "user" ? i.submissionId : undefined)));
       return {
       ...s, todos: toTodos(a.snap.todo_state?.todos), todoRev: typeof a.snap.todo_state?.revision === "number" ? a.snap.todo_state.revision : 0, conn: "ready", error: undefined, sessionId: a.snap.session_id ?? null,
       executionGeneration: typeof a.snap.execution_generation === "number" ? a.snap.execution_generation : s.executionGeneration,
       revision: typeof a.snap.revision === "number" ? a.snap.revision : 0,
-      sentAt: null, cleared: false, rowIds: Array.isArray(a.snap.display_messages), running: !!a.snap.running, turnStart: a.snap.running ? s.turnStart ?? a.at ?? null : null, model: a.snap.info?.model || s.model, effort: str(a.snap.info?.reasoning_effort) || s.effort, items: [...transcriptToItems(a.snap.display_messages ?? a.snap.messages ?? [], Array.isArray(a.snap.display_messages)), ...(a.keepLocal ? s.items.filter((i) => i.kind === "error" || i.kind === "system").map((i) => ({ ...i, id: `k${i.id}` })) /* re-keyed: a later local row's e<n>/s<n> must not collide */ : []), ...s.items.filter((i) => i.kind === "background" && i.status === "running")], prompts: snapshotPrompts(a.snap), queued: pendingToQueued(a.snap.pending),
+      sentAt: null, cleared: false, rowIds: Array.isArray(a.snap.display_messages), running: !!a.snap.running, turnStart: a.snap.running ? s.turnStart ?? a.at ?? null : null, model: a.snap.info?.model || s.model, effort: str(a.snap.info?.reasoning_effort) || s.effort, items: [...rebuilt, ...(a.keepLocal ? s.items.filter((i) => i.kind === "error" || i.kind === "system").map((i) => ({ ...i, id: `k${i.id}` })) /* re-keyed: a later local row's e<n>/s<n> must not collide */ : []), ...s.items.filter((i) => i.kind === "background" && (a.keepLocal || i.status === "running"))], prompts: snapshotPrompts(a.snap), queued: pendingToQueued(a.snap.pending).filter((q) => !shown.has(q.id)), // a steering row already bubbled must not leave the queue into a second bubble
       };
     }
     case "roster": { // delegate_task children outlive the turn and reconnects: only the gateway's subagent.list says which are gone
@@ -282,7 +292,7 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       return a.status !== "queued" ? leave(s, [q]) : { ...s, queued: s.queued.map((x) => (x === q ? { ...q, admissionId: a.admissionId ?? q.admissionId } : x)) };
     }
     case "userSent": return {
-      ...s, items: [...settle(s.items), { kind: "user", id: a.id, text: a.text, images: a.images, submissionId: a.submissionId }],
+      ...s, items: [...settle(s.items), { kind: "user", id: a.id, text: a.text, images: a.images, submissionId: a.submissionId, local: a.local }],
       ...(a.at != null && !s.running ? { running: true, turnStart: a.at, sentAt: a.at, cleared: false } : {}),
     };
     case "event": {
@@ -394,6 +404,7 @@ function onEvent(s: ChatState, ev: GatewayEvent, at?: number): ChatState {
         const at = live || text ? items.length - 1 : items.length;
         items = [...items.slice(0, at), { kind: "thought", id: `r${s.items.length}`, text: reasoning, streaming: false }, ...items.slice(at)];
       }
+      if (str(p.warning)) items = [...items, { kind: "system", id: `s${items.length}`, text: p.warning }];
       return { ...s, running: false, status: "", generating: "", items };
     }
     case "reasoning.delta": {
@@ -454,6 +465,23 @@ export function groupItems(items: ChatItem[]): (ChatItem | ToolGroup)[] {
   flush();
   return out;
 }
+
+/** React key of a transcript row. A user bubble's item id gives way to its row id once the turn is saved; keying on what stays
+ *  keeps an open editor. A full replace carries the submissionId over by row id; other bubbles are keyed by row id, never by position. */
+export const itemKey = (i: ChatItem | ToolGroup): string =>
+  i.kind !== "user" ? i.id : i.submissionId ?? (i.rowId !== undefined ? `row${i.rowId}` : i.id);
+
+/** Images of a message handed back to a composer: their gateway paths are used up, so `kept` makes send() re-upload them. */
+export const keptAtts = (images: readonly (string | Att)[] = []): Att[] =>
+  images.map((x) => (typeof x === "string" ? { path: x, mime: imageMime(x), kept: true } : { ...x, kept: true }));
+
+/** Is the chat scroll at (or within 40 px of) its end? */
+export const atBottom = (scrollHeight: number, scrollTop: number, clientHeight: number) => scrollHeight - scrollTop - clientHeight <= 40;
+
+/** The delayed check after Stop still concerns the turn it was pressed on (no new turn since), and that turn still runs. */
+export const stopPending = (startsAtStop: number, starts: number, running: boolean) => running && startsAtStop === starts;
+/** Does this prompt.submit start a turn? One queued behind the running turn (`qid`, or a slash command's message sent while running) does not. */
+export const startsTurn = (qid: string | undefined, running: boolean) => !qid && !running;
 
 /** Text of the live status row. Starts with the pane header's word (activityOf label), then detail: prompt, running tool (+ context/progress), tool being drafted, Hermes status text, thought, answer. */
 export function activityLabel(s: Pick<ChatState, "items" | "prompts" | "status" | "generating">): string {
@@ -568,8 +596,13 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
   }, []);
   const resyncRef = useRef<(keepLocal?: boolean) => unknown>(() => {}); // the event handler lives in an effect declared before resync
   const turnStarts = useRef(0); // message.start frames seen and local submits: a resync that began before one must not apply its stale snapshot
+  const newTurns = useRef(0); // message.start frames seen and sends that start a turn (not queued ones): either one ends the Stop check
   const stuck = useRef(false); // Stop did not end the turn and Hermes still says it runs
-  const [draft, setDraft] = useState({ text: "", n: 0 }); // /undo-style prefill; the composer applies it when n changes
+  const [draft, setDraft] = useState<{ text: string; n: number; attachments?: Att[] }>({ text: "", n: 0 }); // returned message / prefill; the composer applies it when n changes
+  const giveBack = useCallback((text: string, attachments?: readonly (string | Att)[]) => {
+    const kept = keptAtts(attachments);
+    setDraft((x) => ({ text, n: x.n + 1, ...(kept.length ? { attachments: kept } : {}) }));
+  }, []);
   const sendRef = useRef<(text: string, attachments?: Att[]) => void>(() => {});
   const autoSend = useRef<{ text: string; attachments?: Att[] } | null>(null); // a fork's text to send once this child pane's session is ready
 
@@ -607,7 +640,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           dispatch({ t: "event", ev, at: lastFrame.current });
           if (ev.type === "request.cancel") dropDraft(str(ev.payload?.id));
           if (ev.type === "clarify.settled") dropDraft(str(ev.payload?.prompt_id));
-          if (ev.type === "message.start") turnStarts.current++;
+          if (ev.type === "message.start") { turnStarts.current++; newTurns.current++; stuck.current = false; }
           // adopt row ids once the turn is saved (a queued next turn keeps running: resync leaves it). The gateway emits
           // message.complete before it clears `running`, so a resync that still sees it running asks again shortly.
           if (ev.type === "message.complete") void whileRunning(() => resyncRef.current(true));
@@ -642,7 +675,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
         reconcileSubagents(rpc, snap.session_id);
         abandonUnknown((snap as any).pending, snap.session_id);
         const pre = takePrefill(rid ?? snap.session_id) ?? takePrefill(snap.stored_session_id ?? snap.session_id); // text a fork left for this child pane
-        if (pre) { if (pre.send) autoSend.current = { text: pre.text, attachments: pre.attachments }; else setDraft((x) => ({ text: pre.text, n: x.n + 1 })); }
+        if (pre) { if (pre.send) autoSend.current = { text: pre.text, attachments: pre.attachments }; else giveBack(pre.text, pre.attachments); }
         if (!snap.info?.reasoning_effort) // the snapshot may not carry it; failure just leaves the label generic
           rpc.request<{ value?: string }>("config.get", { key: "reasoning", session_id: snap.session_id }).then((r) => { if (!dead && r?.value) dispatch({ t: "effort", effort: r.value }); }, () => {});
         autoUsed.current = 0; // connected: re-arm
@@ -654,7 +687,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       }
     })();
     return () => { dead = true; clearTimeout(timer.current); abort(); offs.forEach((o) => o()); chatClose(paneId).catch(() => {}); };
-  }, [paneId, cwd, nonce, abandonUnknown, reconcileSubagents]);
+  }, [paneId, cwd, nonce, abandonUnknown, reconcileSubagents, giveBack]);
 
   /** Asks the gateway whether the turn still runs. Only a finished turn is adopted (history is authoritative then, which
    *  also drops local system lines); a running turn keeps its live rows. Returns the gateway's `running`, null if unknown. */
@@ -700,9 +733,10 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
 
   const submit = (sid: string, text: string, attachments?: { path: string; mime: string }[], qid?: string, submissionId = qid ?? crypto.randomUUID()) => {
     turnStarts.current++; // a resync already in flight must not wipe this send
+    if (startsTurn(qid, stateRef.current.running)) newTurns.current++;
     const fail = (message: string) => {
-      if (qid) { dispatch({ t: "unqueue", id: qid }); setDraft((x) => ({ text, n: x.n + 1 })); dispatch({ t: "localError", text: message }); } // queued: the turn still runs; give the text back
-      else { setDraft((x) => ({ text, n: x.n + 1 })); dispatch({ t: "event", ev: { type: "error", payload: { message } } }); }
+      if (qid) { dispatch({ t: "unqueue", id: qid }); giveBack(text, attachments); dispatch({ t: "localError", text: message }); } // queued: the turn still runs; give the text back
+      else { giveBack(text, attachments); dispatch({ t: "event", ev: { type: "error", payload: { message } } }); }
     };
     return rpcRef.current?.request<{ admission_id?: string; status?: string }>("prompt.submit", { session_id: sid, text, submission_id: submissionId, ...(attachments?.length ? { attachments } : {}), ...(clarifyBatch.current ? { clarify_batch: true } : {}) }).then(
       (r) => { const f = submitFailure(r); if (f) fail(f); else if (qid) dispatch({ t: "receipt", id: qid, admissionId: r?.admission_id, status: r?.status }); },
@@ -744,7 +778,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
     if (d.type === "alias") return aliased ? say(`/${name}: 별칭이 순환합니다`) : runSlash(sid, `/${d.target} ${arg}`, true);
     if (d.notice) say(d.notice);
     if (!d.message.trim()) return;
-    if (d.type === "prefill") setDraft((x) => ({ text: d.message, n: x.n + 1 }));
+    if (d.type === "prefill") giveBack(d.message);
     else submit(sid, d.message); // the typed command is already the user bubble; the expanded message is model-facing
   }
   // The gateway stays authoritative for the mutation; success carries the new counters.
@@ -770,17 +804,17 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
 
   const busy = useRef(false); // a rewind/overwrite/fork is in flight: a second click does nothing
   /** Runs a rewind/branch/create step; a failure shows the error and gives `text` back to this pane's composer. */
-  async function guarded(text: string | null, f: () => Promise<void>, idleOnly = false): Promise<void> {
+  async function guarded(text: string | null, f: () => Promise<void>, idleOnly = false, attachments?: Att[]): Promise<void> {
     if (busy.current) return;
     const st = stateRef.current;
     if (idleOnly && (st.running || st.queued.length > 0)) { // fork never mid-turn, whatever the UI showed; rewind/overwrite stop the work themselves
-      if (text !== null) setDraft((x) => ({ text, n: x.n + 1 }));
+      if (text !== null) giveBack(text, attachments);
       dispatch({ t: "localError", text: FORK_BUSY });
       return;
     }
     busy.current = true;
     try { await f(); }
-    catch (e) { if (text !== null) setDraft((x) => ({ text, n: x.n + 1 })); dispatch({ t: "localError", text: rewindFailure(e) }); }
+    catch (e) { if (text !== null) giveBack(text, attachments); dispatch({ t: "localError", text: rewindFailure(e) }); }
     finally { busy.current = false; }
   }
   /** Fresh gateway paths for kept images (their old ones are consumed by the first send); runs before anything destructive. */
@@ -795,9 +829,9 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
     return out;
   }
   /** `draft` set: that text goes to the composer (the receipt's raw content if it is empty). */
-  async function rewind(rowId: number, draft?: string): Promise<void> {
+  async function rewind(rowId: number, draft?: string, images?: string[]): Promise<void> {
     const r = await mutate("rewind", { target_message_id: rowId }) as { target_message?: { content?: unknown } };
-    if (draft !== undefined) { const t = draft || rewindText(r.target_message?.content); setDraft((x) => ({ text: t, n: x.n + 1 })); } // before the resync: the text must never be lost
+    if (draft !== undefined) giveBack(draft || (images?.length ? "" : rewindText(r.target_message?.content)), images); // before the resync: the text must never be lost
     await resync();
   }
 
@@ -845,9 +879,16 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
     state,
     retrying,
     draft,
-    send(text: string, attachments?: { path: string; mime: string }[]) {
+    send(text: string, attachments?: Att[]) {
       const sid = stateRef.current.sessionId;
       if (!sid || !canSend(stateRef.current)) return;
+      if (attachments?.some((a) => a.kept)) { // images of a returned message: upload again, send only once that worked
+        void restage(attachments).then((fresh) => {
+          if (!canSend(stateRef.current)) throw new Error("연결되지 않았습니다");
+          api.send(text, fresh);
+        }).catch((e) => { giveBack(text, attachments); dispatch({ t: "localError", text: e instanceof Error ? e.message : String(e) }); });
+        return;
+      }
       const slash = !attachments?.length && isSlashCommand(text);
       const images = attachments?.map((a) => a.path);
       if (!slash && stateRef.current.running) { // behind the running turn: shown in the queue dock, not as a bubble
@@ -856,8 +897,8 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
         submit(sid, text, attachments, id);
         return;
       }
-      const submissionId = crypto.randomUUID();
-      dispatch({ t: "userSent", id: `u${stateRef.current.items.length}`, text, images, ...(slash ? {} : { at: Date.now(), submissionId }) });
+      const submissionId = crypto.randomUUID(); // also the bubble id: a list length repeats after a rewind
+      dispatch({ t: "userSent", id: `u${submissionId}`, text, images, ...(slash ? { local: true } : { at: Date.now(), submissionId }) });
       if (slash) runSlash(sid, text).catch((e) => say(e instanceof Error ? e.message : String(e)));
       else submit(sid, text, attachments, undefined, submissionId);
     },
@@ -895,7 +936,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
           (r) => {
             if (r?.status === "queued" || r?.status === "redirected") dispatch({ t: "steered", id });
             else if (r?.delivered === false) readmit("작업이 이미 끝나 메시지를 다음 순서로 다시 넣었습니다");
-            else { dispatch({ t: "unqueue", id }); setDraft((x) => ({ text, n: x.n + 1 })); say("전달됐는지 확인되지 않아 입력창에 돌려놓았습니다"); } // delivery unknown: re-sending could duplicate
+            else { dispatch({ t: "unqueue", id }); giveBack(text, q.images); say("전달됐는지 확인되지 않아 입력창에 돌려놓았습니다"); } // delivery unknown: re-sending could duplicate
           },
           (e) => readmit(`바로 전달하지 못해 다시 대기열에 넣었습니다: ${e instanceof Error ? e.message : String(e)}`));
       }, fail);
@@ -907,7 +948,7 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       rpc.request<{ outcome?: string }>("prompt.cancel", { session_id: sid, admission_id: q.admissionId }).then((c) => {
         if (c?.outcome !== "cancelled") return say("이미 실행이 시작되어 취소하지 못했습니다");
         dispatch({ t: "unqueue", id });
-        setDraft((x) => ({ text: q.text, n: x.n + 1 }));
+        giveBack(q.text, q.images);
       }, (e) => say(`취소하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`));
     },
     async completeSlash(text: string): Promise<{ items: { text: string; display?: string; meta?: string; kind?: string | null }[]; replaceFrom: number }> {
@@ -926,9 +967,10 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
         return;
       }
       call("session.interrupt", base());
+      const starts = newTurns.current;
       setTimeout(async () => { // a terminal frame (message.complete / session.info running:false) clears `running` by itself
-        if (!stateRef.current.running) return;
-        if ((await resync()) === true && stateRef.current.running && !stuck.current) {
+        if (!stopPending(starts, newTurns.current, stateRef.current.running)) return;
+        if ((await resync()) === true && stopPending(starts, newTurns.current, stateRef.current.running) && !stuck.current) {
           stuck.current = true;
           say(STUCK_MSG);
         }
@@ -968,8 +1010,8 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
     /** Takes the conversation back to just before the user message and puts `text` in the composer (stops running work first). */
     rewindTo: (item: Extract<ChatItem, { kind: "user" }>, text: string): Promise<void> => guarded(null, async () => {
       const id = await settleTarget(item);
-      if (id === undefined) setDraft((x) => ({ text, n: x.n + 1 })); // the interrupted turn left nothing to rewind
-      else await rewind(id, text);
+      if (id === undefined) giveBack(text, item.images); // the interrupted turn left nothing to rewind
+      else await rewind(id, text, item.images);
     }),
     /** Rewinds (stopping running work first), then sends `text` in place of that message. */
     overwrite: (item: Extract<ChatItem, { kind: "user" }>, text: string, attachments?: Att[]): Promise<void> => guarded(text, async () => {
@@ -978,12 +1020,13 @@ export function useChatSession(paneId: string, cwd: string, resumeId: string | n
       if (id !== undefined) await rewind(id);
       if (!canSend(stateRef.current)) throw new Error("연결되지 않았습니다");
       api.send(text, fresh?.length ? fresh : undefined);
-    }),
+    }, false, attachments),
     /** Opens a child session (branch before the item, or a fresh one) in a new pane, carrying `text` to send or edit there. */
     fork: (item: ChatItem, text: string, sendNow: boolean, attachments?: Att[]): Promise<void> => guarded(!sendNow && item.kind === "user" && text === item.text ? null : text, async () => { // a plain fork never writes this composer
-      const fresh = sendNow ? await restage(attachments) : undefined; // before the branch is made
+      // restage before the branch is made; a plain fork hands the message's images to the child's composer
+      const fresh = sendNow ? await restage(attachments) : item.kind === "user" ? keptAtts(item.images) : undefined;
       await openChild(forkBoundary(item), { text, send: sendNow, ...(fresh?.length ? { attachments: fresh } : {}) });
-    }, true),
+    }, true, attachments),
     /** Sidebar fork: the whole conversation into a new pane. */
     forkEnd: (): Promise<void> => guarded(null, () => openChild({ end: true }), true),
   };
